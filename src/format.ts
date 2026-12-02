@@ -45,7 +45,7 @@ export function worktreeNextHint(): string {
 /** approve → the granted ops run dialog-free; with `destructive` not among them, the blanket-approval follow-up instead. */
 export function approveNextHint(destructiveUngranted = false): string {
 	return destructiveUngranted
-		? nextHint('if the approval covered every gate ("all gates", YOLO), call approve with destructive too — it covers every shape past ask; the granted ops already run without a dialog')
+		? nextHint('if the approval covered every gate ("all gates", YOLO), call approve with destructive too — it overrides the refuse rows; the granted ops already run without a dialog')
 		: nextHint("run the granted ops — they proceed without a dialog until this session quits");
 }
 
@@ -87,10 +87,6 @@ export function uncoveredReason(cmd: string, suggestion: string): string {
 	return `not covered: ${cmd}. Ask-tier shapes need a standing allow, a session approval, or the interactive dialog — headless runs get none of the dialog.${suggestion}`;
 }
 
-export function destructiveUncoveredReason(shape: string, reason: string | undefined): string {
-	return `destructive-tier (${shape}) with no UI and no session destructive grant covering it. ${reason ?? ""}`.trim();
-}
-
 export function dialogRefusedReason(cmd: string): string {
 	return `refused in dialog: ${cmd}`;
 }
@@ -107,17 +103,12 @@ export function askDialogTitle(): string {
 	return "pi-kit: approve this command?";
 }
 
-export function destructiveDialogBody(cmd: string): string {
-	return ["pi-kit: this can destroy work — approve?", previewCommand(cmd), "It can discard work or rewrite history. Approve once, or until the session ends (every destructive shape), or refuse."].join("\n");
-}
-
 export function commitDialogTitle(): string {
 	return "pi-kit: commit the staged diff?";
 }
 
 export const DIALOG_CHOICES_ONCE_REFUSE = ["Approve once", "Refuse"] as const;
 export const DIALOG_CHOICES_SESSION = ["Approve once", "Approve for this session", "Refuse"] as const;
-export const DIALOG_CHOICES_DESTRUCTIVE = ["Approve once", "Approve until the session ends", "Refuse"] as const;
 
 /** The tool-result annotation naming what covered a gated op (the audit line for one-time approvals). */
 export function allowedViaNote(source: string): string {
@@ -163,7 +154,7 @@ export function checkoutClaimBody(row: number, sid: string, root: string): strin
 	return `claim holds (row ${row}): session ${sid} at ${root}`;
 }
 
-/** approve's result — the grants in force, the actions left out and what still asks for them; `destructive` among the left-out names the mid-run stop. */
+/** approve's result — the grants in force, the actions left out and what still stops for them; `destructive` among the left-out names the mid-run block. */
 export function approveBody(actions: string[], source: string): string {
 	const uncovered = ALL_ACTIONS.filter((a) => !actions.includes(a));
 	const head = `recorded: ${actions.join(", ")} approved for this session ("${source}") — coverage until quit.`;
@@ -172,7 +163,7 @@ export function approveBody(actions: string[], source: string): string {
 	return [
 		`${head} Not granted: ${uncovered.join(", ")}.`,
 		yolo
-			? "A destructive shape — git reset --hard, git stash drop, checkout -- <path>, rebase, a force push, commit --amend — still stops at a dialog mid-run; a refuse shape — bash git commit, gh pr merge, gh pr review --approve, gh api prose — blocks naming the destructive grant."
+			? "A refuse shape — bash git commit (amend and --no-verify included), gh pr merge, gh pr review --approve, gh api prose, a push to a non-owner remote — still blocks mid-run naming the destructive grant; an ask shape not granted still raises its dialog."
 			: "Those shapes still stop the run.",
 		approveNextHint(yolo),
 	].join("\n");
@@ -284,7 +275,7 @@ export function postGhFailedReason(method: string, path: string, exitCode: numbe
 export function commitDivergedBody(bound: string, landed: string): string {
 	return (
 		`commit landed, bind diverged — a hook mutated the index mid-commit (bound ${bound.slice(0, 12)}, landed ${landed.slice(0, 12)}). ` +
-		"Re-review the landed diff and re-bind; amend is destructive-tier and needs the dialog. The bind row is NOT spent; no log-verified commit is recorded."
+		"Re-review the landed diff and re-bind (a bash amend refuses like every bash commit — the tool is the route). The bind row is NOT spent; no log-verified commit is recorded."
 	);
 }
 

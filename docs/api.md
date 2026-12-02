@@ -26,7 +26,7 @@ record, the footer display, and `standingAllows` shapes:
 | `comment` | prose on issues/PRs — `pr`/`issue comment`, `pr review --comment`, `issue create/edit` — and `post` kinds `review`/`comment`/`reply` | `gh comment` | yes |
 | `tag` | `git tag` write forms | `git tag` | yes |
 | `release` | `gh release create/upload` (the git-tag twin) | `gh release` | yes |
-| `destructive` | every shape past ask — destructive and refuse rows, non-owner pushes (the coarse all-gates grant) | — (per-shape never) | no — session-grantable only |
+| `destructive` | the refuse rows and non-owner pushes (the coarse all-gates grant) | — (per-shape never) | no — session-grantable only |
 
 ## Configuration
 
@@ -90,7 +90,7 @@ quit/exit unlinks it best-effort (reload/new/resume/fork keep it).
 ### What the floor sees
 
 - `edit`/`write` on **tracked** paths outside `.pi/**` (target resolved through symlinks — an edit under a symlinked install is gated against the source repo's tree), plus `.pi/OWNER.json` (names `checkout`) and `.pi/REVIEW_BINDS.json` (names `bind`). Every other `.pi/**` path passes; untracked writes, non-git trees, `user_bash`, and redirections are not seen (the named tunnel — a shell redirect onto `OWNER.json` rides it).
-- bash shapes that are ask-tier or destructive: create-or-block the claim **before** any ask dialog (the claim floor registers first). Allow-tier git shapes — `git add` included — do not stop at the claim floor; a local write into a foreign-held tree is standing-assumption residue (the tracked-edit floor and the tools carry the invariant for the paths that matter). A refuse row covered by a session `destructive` grant also skips the claim stop — the all-gates grant carries the tree's fate with it.
+- bash shapes that are ask-tier: create-or-block the claim **before** the ask dialog (the claim floor registers first). Allow-tier git shapes — `git add`, `git rebase`, `git reset --hard` included — do not stop at the claim floor; a local write into a foreign-held tree is standing-assumption residue (the tracked-edit floor and the tools carry the invariant for the paths that matter).
 - A dispatched lane with `edit` granted is gated the same way.
 
 ## Git/gh operations
@@ -99,10 +99,9 @@ quit/exit unlinks it best-effort (reload/new/resume/fork keep it).
 
 | shape | tier |
 |---|---|
-| every other agent-typed git command — reads, routine local writes (branch/switch/checkout/stash/merge/pull/`restore --staged`/soft-mixed reset/config/remote/rm/add/worktree/submodule/…), unlisted subcommands, and relocated (`-C`/`--git-dir`/`GIT_DIR`) or `-c`-configured forms; and every other gh command — all reads/downloads/searches, `pr checkout`, unlisted verbs, and `gh api` GET, implicit POST, or explicit `-X` with no state path and no prose fields | **allow** — no dialog, no claim-floor stop |
-| `git push` (no force form, resolved owner ∈ `ownerLogins`); `git tag` write forms (create/`-f`/`-d`; list forms flow); gh post surfaces — `gh pr create`, `gh pr edit`, `gh pr/issue comment`, `gh pr review --comment`, `gh issue create/edit` (inline prose is refuse below); `gh release create/upload` (the git-tag twin) | **ask** — dialog offers once / for-this-session / refuse; session approvals and `standingAllows` may cover it |
-| `git reset --hard`, `clean`, `checkout -- <path>`/`checkout .`/`./`/`:/`/force/`-B` (bare `checkout <file>` without `--` is documented residue), `restore` (worktree forms; `--staged`-only flows), `stash drop/clear`, `branch -D`, `rebase`, `commit --amend`, `commit --no-verify`/`-n`, force/delete push forms (`--force`, `-f`, `--force-with-lease`, `--force-if-includes`, `+refspec`, `:branch`, `--delete`), `git reflog expire/delete` | **destructive** — dialog offers once / until-session-ends / refuse; a session `destructive` grant covers every destructive shape (never standing-allowable) |
-| bash `git commit` in any plain form (`-m`, `-F`, `-t`; the `--amend`/`--no-verify`/`-n` forms are destructive-tier); `git push` to a non-`ownerLogins` (or unparseable — SSH alias, non-GitHub) remote; gh state verbs — `pr merge/close/reopen/ready`, `issue close/reopen/delete`, PR→draft, `release delete/archive`, and the state verbs on any gh noun; `gh pr review --approve/--request-changes`; `gh api` (GET or POST) that merges/closes/submits a review verdict, graphql `mutation`, or prose via `-f body=`; inline gh prose (`--body`, heredoc, `--body-file -`) | **refuse** — no dialog; the reason names `commit` where it exists — covered only by a session `destructive` grant (the all-gates override) |
+| every other agent-typed git command — reads, routine local writes (branch/switch/checkout/stash/merge/pull/`restore --staged`/soft-mixed reset/config/remote/rm/add/worktree/submodule/…), the work-discard forms (`checkout -- <path>`/`.`/`./`/`:/`/force/`-B`, `restore` worktree forms, `reset --hard`, `stash drop`/`clear`, `branch -D`, `rebase`, `clean`, `reflog expire`/`delete`), unlisted subcommands, and relocated (`-C`/`--git-dir`/`GIT_DIR`) or `-c`-configured forms; and every other gh command — all reads/downloads/searches, `pr checkout`, unlisted verbs, and `gh api` GET, implicit POST, or explicit `-X` with no state path and no prose fields | **allow** — no dialog, no claim-floor stop |
+| `git push` (force/delete forms included, resolved owner ∈ `ownerLogins`); `git tag` write forms (create/`-f`/`-d`; list forms flow); gh post surfaces — `gh pr create`, `gh pr edit`, `gh pr/issue comment`, `gh pr review --comment`, `gh issue create/edit` (inline prose is refuse below); `gh release create/upload` (the git-tag twin) | **ask** — dialog offers once / for-this-session / refuse; session approvals and `standingAllows` may cover it |
+| bash `git commit` in any form (`-m`, `-F`, `-t`, `--amend`, `--no-verify`, `-n`); `git push` to a non-`ownerLogins` (or unparseable — SSH alias, non-GitHub) remote; gh state verbs — `pr merge/close/reopen/ready`, `issue close/reopen/delete`, PR→draft, `release delete/archive`, and the state verbs on any gh noun; `gh pr review --approve/--request-changes`; `gh api` (GET or POST) that merges/closes/submits a review verdict, graphql `mutation`, or prose via `-f body=`; inline gh prose (`--body`, heredoc, `--body-file -`) | **refuse** — no dialog; the reason names `commit` where it exists — covered only by a session `destructive` grant (the all-gates override) |
 
 Closing rules: anything that changes PR/issue state or posts a review verdict
 is refuse. A gh post carrying prose is ask **only** with `--body-file` of a
@@ -132,7 +131,7 @@ remedy: kill by PID from `nvidia-smi --query-compute-apps=pid` /
 `pgrep <exact-name>` output, after verifying the PID is not your own shell.
 
 Headless (`--mode json`/`print`, lanes): covered ask-tier shapes proceed (the
-result names the approval); uncovered ones and session-uncovered destructive shapes block
+result names the approval); uncovered ones block
 — approval coverage, not interactivity, is what headless execution needs.
 
 ### Session approvals
@@ -146,8 +145,7 @@ the user's words. Hedges, negations, and questions are not approvals; the agent
 decides, and the record is the audit trail. A blanket approval — "all
 gates", YOLO, everything — is the whole vocabulary, `destructive`
 included: the result names the actions left out, and until `destructive`
-is granted a destructive shape still stops at a dialog mid-run and a
-refuse shape blocks.
+is granted a refuse shape still blocks mid-run.
 
 **Tool `approve`** — params: `actions` (the vocabulary table's actions:
 `commit`, `push`, `pr`, `comment`, `tag`, `release`, `destructive`),
@@ -365,13 +363,11 @@ The floor is a forgetting backstop, not a sandbox.
 Standing-assumption residue, documented rather than gated: git aliases
 (`git config --get alias.<word>` shows any that appear), `GIT_CONFIG_*`
 injections, exotic plumbing writers (`filter-repo`, `update-ref`,
-`replace`, `fast-import`, …), force-bundled local spellings past the footgun
-set (`rm -f`, `branch -f`/`-M`, `switch -C`, bare `checkout <file>` without
-`--`) — `branch -f`/`-M` and `switch -C` are force-spellings of recoverable
-operations (the reflog retains the prior ref), unlike their gated siblings
-(`branch -D` drops unmerged commits, `reset --hard` discards worktree work);
-bare `checkout <file>` rides allow as parsing residue — ambiguous with branch
-checkout — not recoverability — and gh run/workflow triggers
+`replace`, `fast-import`, …), and the whole local force/work-discard
+class the allow row names (`rm -f`, `branch -f`/`-M`, `switch -C`, bare
+`checkout <file>` without `--` — the bare form is parsing residue,
+ambiguous with branch checkout) — whether the reflog retains the prior ref is
+recovery luck, not a tier line — and gh run/workflow triggers
 (`run cancel/rerun`, `workflow run`) ride the
 default-allow; a heredoc fed to a NON-shell interpreter (`python3 - <<EOF`)
 is stdin data, swallowed whole — interpreter-side shell-string smuggling is

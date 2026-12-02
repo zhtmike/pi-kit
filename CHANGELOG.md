@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.8.0 — 2026-12-02
+
+The destructive gate is gone — the dialogs stopped too many runs.
+
+- **The destructive tier is dropped from the classifier.** The 0.7.2 fix
+taught blanket approvals to name `destructive`, but the dialogs kept
+interrupting runs — `git stash drop` in a recovery, `git reset --hard`,
+`rebase`, `restore` are routine agent work, and each raised "this can
+destroy work — approve?". The gate fired too often for what it caught,
+so the owner dropped it. Local work-discard forms (`reset --hard`,
+`clean`, `checkout -- <path>`/force/`-B`, `restore` worktree forms,
+`stash drop/clear`, `branch -D`, `rebase`, `reflog expire/delete`) ride
+allow; force/delete push forms join the push ask row (owner check,
+dialog, `push` grants and standing allows); bash `git commit
+--amend`/`--no-verify`/`-n` join the bash-commit refusal — the commit
+tool is the route, every form. The `destructive` action stays — the
+coarse all-gates grant, covering the refuse rows and non-owner pushes —
+and the ask/refuse/selfmatch gates are untouched; the claim floor now
+stops ask-tier shapes only (the folded rows pass it like every allow
+shape).
+
 ## 0.7.2 — 2026-11-24
 
 `approve` says what a blanket approval must include.

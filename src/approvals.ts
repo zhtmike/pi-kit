@@ -20,8 +20,8 @@ export function isApprovalAction(v: string): v is ApprovalAction {
 /**
  * The session-approval actions a classified command shape can map to. `commit`
  * and `destructive` are absent: bash `git commit` is refuse-tier (the `commit`
- * tool is the route, gated on the `commit` action directly), and destructive
- * shapes take the coarse `destructive` grant, never a per-shape one.
+ * tool is the route, gated on the `commit` action directly), and refuse rows
+ * take the coarse `destructive` grant, never a per-shape one.
  */
 export type ShapeAction = Exclude<ApprovalAction, "commit" | "destructive">;
 
@@ -50,9 +50,9 @@ export function foldEntry(set: Set<ApprovalAction>, e: ApprovalEntry): Set<Appro
 }
 
 /**
- * The coarse all-gates override: a session `destructive` grant covers every shape
- * past ask — destructive and refuse rows alike, non-owner pushes included. Standing
- * allows never reach it (config-time pre-approval tops out at ask).
+ * The coarse all-gates override: a session `destructive` grant covers the refuse
+ * rows and the non-owner-push refusal. Standing allows never reach it (config-time
+ * pre-approval tops out at ask).
  */
 export function refuseCovered(grants: Set<ApprovalAction>): boolean {
 	return grants.has("destructive");

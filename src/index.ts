@@ -199,9 +199,9 @@ export default function (pi: ExtensionAPI) {
 
 		if (isToolCallEventType("bash", event)) {
 			const c = classifyCommand(event.input.command);
-			// Gated rows (ask/destructive) create-or-block the claim before any dialog;
+			// Gated rows (ask) create-or-block the claim before the dialog;
 			// allow-tier and refuse shapes pass to the git/gh floor (or run ungated).
-			if (c.tier === "ask" || c.tier === "destructive") {
+			if (c.tier === "ask") {
 				const dir = c.targetDir === undefined ? ctx.cwd ?? process.cwd() : resolveTarget(c.targetDir);
 				if (dir === null) return { block: true, reason: F.unexpandedTargetReason(c.targetDir!) };
 				const sid = ctx.sessionManager.getSessionId() ?? "";
@@ -287,33 +287,6 @@ export default function (pi: ExtensionAPI) {
 			const suggestion = action !== undefined ? ` Standing allow for this shape: { "repo": ${repoIdent ?? "*"}, "shapes": ["${action}"] } in pi-kit.json standingAllows.` : "";
 			return { block: true, reason: F.uncoveredReason(event.input.command, suggestion) };
 		}
-
-		// destructive — a session destructive grant (the coarse YOLO switch) covers every destructive shape
-		if (grants.has("destructive")) {
-			allowedVia.set(event.toolCallId, "session approval (destructive)");
-			return;
-		}
-		if (ctx.hasUI) {
-			const choice = await ctx.ui.select(F.destructiveDialogBody(event.input.command), [...F.DIALOG_CHOICES_DESTRUCTIVE]);
-			if (choice !== "Approve once" && choice !== "Approve until the session ends") {
-				return { block: true, reason: F.dialogRefusedReason(event.input.command) };
-			}
-			let via = "dialog (approve once)";
-			if (choice === "Approve until the session ends") {
-				const fail = recordEntry({ granted: ["destructive"], source: "dialog" });
-				if (fail === undefined) {
-					grants.add("destructive");
-					approvalFooter();
-					via = "dialog (approved destructive until the session ends)";
-				} else {
-					// The click covers this op only — the session record did not persist.
-					via = `dialog (approve once — ${F.approvalRecordFailedReason(fail)})`;
-				}
-			}
-			allowedVia.set(event.toolCallId, via);
-			return;
-		}
-		return { block: true, reason: F.destructiveUncoveredReason(c.shape, c.reason) };
 	});
 
 	async function checkPostBind(dir: string, file: string): Promise<boolean> {
@@ -410,9 +383,9 @@ export default function (pi: ExtensionAPI) {
 		description:
 			"Record that the user approved the named gated actions for this session — call it when their TUI message grants them (your judgment: a directive or an approval of the session/gate/verbs; hedges, negations, and questions are not approvals). " +
 			"A blanket approval — \"all gates\", YOLO — is every action, `destructive` included. " +
-			"Grants last until quit; the coarse `destructive` grant covers every shape past ask — destructive and refuse rows alike.",
+			"Grants last until quit; the coarse `destructive` grant overrides the refuse rows and the non-owner-push refusal.",
 		parameters: Type.Object({
-			actions: Type.Array(stringEnum(ALL_ACTIONS as unknown as readonly string[], { description: "The actions the user approved (`destructive` — the all-gates grant — covers every shape past ask, refuse rows included; a blanket approval names it too)" })),
+			actions: Type.Array(stringEnum(ALL_ACTIONS as unknown as readonly string[], { description: "The actions the user approved (`destructive` — the all-gates grant — overrides the refuse rows and non-owner pushes; a blanket approval names it too)" })),
 			source: Type.String({ description: "Short quote of the user's approving words (recorded in the session entry)" }),
 		}),
 

@@ -170,8 +170,8 @@ t("gh -R/--repo consume their value (no misshapen subcommand)", () => {
 	check("gh -R zhtmike/pi-kit pr view 12", "allow");
 });
 
-// --- destructive ---------------------------------------------------------------------------
-t("worktree-discard and index-loss forms are destructive", () => {
+// --- the folded destructive rows ------------------------------------------------------------
+t("worktree-discard and index-loss forms ride allow", () => {
 	for (const cmd of [
 		"git checkout -- src/a.ts",
 		"git checkout .",
@@ -189,24 +189,22 @@ t("worktree-discard and index-loss forms are destructive", () => {
 		"git branch -D tmp",
 		"git rebase main",
 		"git clean -fd",
-		"git commit --amend",
-		"git commit --no-verify -m x",
-		"git commit -n -m x",
 		"git reflog expire --expire=now --all",
 		"git reflog delete HEAD@{0}",
 	]) {
-		check(cmd, "destructive");
+		check(cmd, "allow");
 	}
 });
-t("force/delete push forms are destructive", () => {
+t("force/delete push forms ride the push ask row", () => {
 	for (const cmd of ["git push --force origin main", "git push -f origin main", "git push --force-with-lease", "git push --force-if-includes", "git push origin +HEAD:main", "git push origin :branch", "git push origin --delete branch"]) {
-		check(cmd, "destructive");
+		const c = classifyCommand(cmd);
+		if (c.tier !== "ask" || c.shape !== "git push") throw new Error(`${cmd}: ${JSON.stringify(c)}`);
 	}
 });
 
 // --- refuse --------------------------------------------------------------------------------
-t("bash git commit refuses naming the commit tool", () => {
-	for (const cmd of ["git commit -m x", "git commit -F msg.txt", "git commit -t tpl.txt", "git commit"]) {
+t("bash git commit refuses in every form, naming the commit tool", () => {
+	for (const cmd of ["git commit -m x", "git commit -F msg.txt", "git commit -t tpl.txt", "git commit", "git commit --amend", "git commit --no-verify -m x", "git commit -n -m x"]) {
 		const c = classifyCommand(cmd);
 		if (c.tier !== "refuse" || !/commit tool/.test(c.reason ?? "")) throw new Error(`${cmd}: ${JSON.stringify(c)}`);
 	}
@@ -276,7 +274,7 @@ t("non-git commands, redirections, and python one-liners are unseen", () => {
 // --- compounds -----------------------------------------------------------------------------
 t("compound combines most-restrictive-wins; cd relocates the target", () => {
 	check("git status && gh pr merge 12", "refuse");
-	check("git push && git rebase main", "destructive");
+	check("git push && git rebase main", "ask");
 	check("echo a && git push", "ask");
 	const c = classifyCommand("cd /repo && git status");
 	if (c.tier !== "allow" || c.targetDir !== "/repo") throw new Error(JSON.stringify(c));

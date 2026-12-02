@@ -24,15 +24,15 @@ Six single-word names, one per gate surface:
 ## The floors
 
 - **Claim floor** — tracked `edit`/`write` outside `.pi/**` (resolved through
-  symlinks) and ask/destructive bash shapes meet the claim before anything
+  symlinks) and ask-tier bash shapes meet the claim before anything
   else; a live foreign claim blocks, `checkout worktree` is the escape.
 - **Git/gh tier floor** — both gate by blacklist: agent-typed git/gh
   defaults to allow; the high-risk rows only (bash `git commit` → the
   `commit` tool; `git push`, `git tag` writes, gh post surfaces and release
-  publishing → ask; the destructive footguns) gate. Ask-tier needs
-  coverage (standing allow, session approval, dialog), destructive dialogs
-  offering once / until-session-ends / refuse (a session destructive grant
-  covers the whole class), refuse shapes block naming the fix. `pkill -f` /
+  publishing → ask) gate. Ask-tier needs
+  coverage (standing allow, session approval, dialog), refuse shapes block
+  naming the fix (a session `destructive` grant covers them — the
+  all-gates override). `pkill -f` /
   `pgrep -f` self-match blocks with the kill-by-PID remedy.
 
 Results chain the workflow with one `[next: …]` line; schema descriptions

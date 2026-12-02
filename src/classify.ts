@@ -1,16 +1,16 @@
 /**
  * Pure command classification for the git/gh floors — both gate by blacklist:
  * agent-typed git/gh defaults to allow, and a compact set of high-risk rows
- * (refuse / ask / destructive, in docs/api.md) gates. Token/glob grade, not a
+ * (refuse / ask, in docs/api.md) gates. Token/glob grade, not a
  * shell AST: a redirection, a script write, or an exotic plumbing writer is
  * not seen — those tunnels are named in the docs, not parsed away. No state,
  * no fs, no processes: the floors resolve owners, claim targets, and binds
  * at use time.
  */
 
-export type Tier = "allow" | "ask" | "destructive" | "refuse" | "selfmatch";
+export type Tier = "allow" | "ask" | "refuse" | "selfmatch";
 
-const TIER_RANK: Record<Tier, number> = { allow: 0, ask: 1, destructive: 2, selfmatch: 3, refuse: 4 };
+const TIER_RANK: Record<Tier, number> = { allow: 0, ask: 1, selfmatch: 2, refuse: 3 };
 
 export interface Classification {
 	tier: Tier;
@@ -154,11 +154,6 @@ function bare(args: string[]): string[] {
 	return args.filter((a) => !a.startsWith("-"));
 }
 
-/** A `+` refspec or an empty-source deletion refspec (`:branch`). */
-function isForceRefspec(words: string[]): boolean {
-	return words.some((w) => w === "+" || w.startsWith("+") || /^:[^^]/.test(w) || /:[^/]+\.\.\./.test(w));
-}
-
 /** Valueless git global flags — shift bare; every other unknown global asks (its value or its subcommand must not masquerade). */
 const GIT_BOOL_GLOBALS = new Set(["-p", "--paginate", "--no-pager", "-P", "--bare", "--no-replace-objects", "--literal-pathspecs", "--no-literal-pathspecs", "--no-optional-locks", "--no-renames"]);
 
@@ -195,17 +190,9 @@ function classifyGit(words: string[]): Classification {
 	const pos = bare(args);
 
 	if (sub === "commit") {
-		if (args.includes("--amend") || args.includes("--no-verify") || args.includes("-n")) {
-			return destructive(`git ${sub}`, target);
-		}
-		return refuse(`git ${sub}`, "git commit is refused in bash — use the commit tool (hooks on, identity trailers, review bind). --amend/--no-verify are destructive-tier and need the dialog.", target);
+		return refuse(`git ${sub}`, "git commit is refused in bash — use the commit tool (hooks on, identity trailers, review bind). The --amend/--no-verify/-n forms refuse with it.", target);
 	}
 	if (sub === "push") {
-		const flags = args.filter((a) => a.startsWith("-"));
-		const force = flags.some((f) => f === "-f" || f === "--force" || f === "--force-with-lease" || f === "--force-if-includes" || f.startsWith("--force")) || args.includes("--delete") || args.includes("-d") || isForceRefspec(args);
-		if (force) {
-			return destructive("git push", target, "force/delete push forms are destructive-tier — the dialog or a session destructive grant covers them.");
-		}
 		return { tier: "ask", shape: "git push", targetDir: target, pushArgs: args };
 	}
 	if (sub === "tag") {
@@ -213,35 +200,6 @@ function classifyGit(words: string[]): Classification {
 		if (listish) return allow("git tag", target);
 		return ask("git tag", "git tag <name> creates/moves/deletes a release marker — approve it deliberately", target);
 	}
-	if (sub === "reset") {
-		if (args.includes("--hard")) return destructive("git reset", target);
-		return allow("git reset", target);
-	}
-	if (sub === "checkout") {
-		// `--`/`.`/`./`/`:/` path forms and the force/create-or-reset spellings discard work — destructive.
-		// A bare word (`checkout main`, `checkout src/a.ts`) is token-grade ambiguous and rides allow (documented residue).
-		if (args.includes("--") || [".", "./", ":/"].includes(pos[0] ?? "") || args.some((a) => a === "-f" || a === "--force" || a === "-B")) return destructive("git checkout", target);
-		return allow("git checkout", target);
-	}
-	if (sub === "restore") {
-		const staged = args.includes("--staged") || args.includes("-S");
-		const worktree = args.includes("--worktree") || args.includes("-W") || /^-[a-zA-Z]*W[a-zA-Z]*$/.test(args.find((a) => /^-[a-zA-Z]*W/.test(a)) ?? "");
-		if (staged && !worktree) return allow("git restore", target);
-		return destructive("git restore", target);
-	}
-	if (sub === "stash") {
-		if (pos[0] === "drop" || pos[0] === "clear") return destructive("git stash", target);
-		return allow("git stash", target);
-	}
-	if (sub === "branch") {
-		if (args.includes("-D")) return destructive("git branch", target);
-		return allow("git branch", target);
-	}
-	if (sub === "reflog") {
-		if (pos.includes("expire") || pos.includes("delete")) return destructive("git reflog", target);
-		return allow("git reflog", target);
-	}
-	if (sub === "rebase" || sub === "clean") return destructive(`git ${sub}`, target);
 	return allow(`git ${sub}`, target);
 }
 
@@ -482,9 +440,6 @@ function allow(shape: string, targetDir?: string): Classification {
 }
 function ask(shape: string, reason?: string, targetDir?: string): Classification {
 	return { tier: "ask", shape, reason, targetDir };
-}
-function destructive(shape: string, targetDir?: string, extra?: string): Classification {
-	return { tier: "destructive", shape, targetDir, ...(extra ? { reason: extra } : {}) };
 }
 function refuse(shape: string, reason: string, targetDir?: string): Classification {
 	return { tier: "refuse", shape, reason, targetDir };

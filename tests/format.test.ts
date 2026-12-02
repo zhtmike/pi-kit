@@ -72,13 +72,13 @@ t("footer label and the record-failure message", () => {
 	assert.equal(approvalRecordFailedReason("line\nbreaks   collapse"), "approval record failed: line breaks collapse");
 });
 
-t("approve's result names the actions left out; destructive among them names the mid-run stop and the blanket-approval follow-up", () => {
-	// the pre-approved long run: "all gates" recorded as four actions, then a stash drop stopped at a dialog
+t("approve's result names the actions left out; destructive among them names the mid-run block and the blanket-approval follow-up", () => {
+	// the pre-approved long run: "all gates" recorded as four actions, then a refuse shape still blocks mid-run
 	assert.equal(
 		approveBody(["commit", "push", "pr", "comment"], "I have pre-approved all gates"),
 		'recorded: commit, push, pr, comment approved for this session ("I have pre-approved all gates") — coverage until quit. Not granted: tag, release, destructive.\n' +
-			"A destructive shape — git reset --hard, git stash drop, checkout -- <path>, rebase, a force push, commit --amend — still stops at a dialog mid-run; a refuse shape — bash git commit, gh pr merge, gh pr review --approve, gh api prose — blocks naming the destructive grant.\n" +
-			'[next: if the approval covered every gate ("all gates", YOLO), call approve with destructive too — it covers every shape past ask; the granted ops already run without a dialog]',
+			"A refuse shape — bash git commit (amend and --no-verify included), gh pr merge, gh pr review --approve, gh api prose, a push to a non-owner remote — still blocks mid-run naming the destructive grant; an ask shape not granted still raises its dialog.\n" +
+			'[next: if the approval covered every gate ("all gates", YOLO), call approve with destructive too — it overrides the refuse rows; the granted ops already run without a dialog]',
 	);
 	assert.equal(
 		approveBody(["push", "destructive"], "push it, and yes to the reset"),
