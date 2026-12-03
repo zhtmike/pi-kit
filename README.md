@@ -1,8 +1,9 @@
 # pi-kit
 
-Personal hard-boundary tools for the [pi](https://pi.dev) coding agent — one
-extension entry, six tools, two floors. Git-installed, never published; no
-runtime dependencies beyond the pi host.
+Personal hard-boundary tools for the [pi](https://pi.dev) coding agent — two
+extension entries: six gated tools over two floors, and an automatic
+session titler. Git-installed, never published; no runtime dependencies
+beyond the pi host.
 
 ```bash
 pi install git:github.com/zhtmike/pi-kit
@@ -39,6 +40,17 @@ Results chain the workflow with one `[next: …]` line; schema descriptions
 stay lean (purpose, skeleton, non-inferable semantics, warnings) — mechanics
 ride runtime refusals and the hints, not prose that bills on every request.
 
+## Session titles
+
+The second entry names an interactive session from its first user prompt —
+one background model call, never awaited by the run, once per session,
+never over a name set by hand — so `/resume` lists a title instead of a
+pasted paragraph. `sessionTitle.model` names the titling model and nothing
+else (no pick, no fallback); it is required — with the package installed, a
+config without it fails at load like any other config error. The reply is
+reduced to plain text in the prompt's language, capped at
+`sessionTitle.maxLength`.
+
 ## Configuration
 
 pi's overlay convention — defaults, then `~/.pi/agent/pi-kit.json`, then
@@ -48,14 +60,18 @@ pi's overlay convention — defaults, then `~/.pi/agent/pi-kit.json`, then
 {
 	"agentName": "pi",
 	"ownerLogins": ["zhtmike"],
-	"standingAllows": [{ "repo": "zhtmike/skills", "shapes": ["commit", "push"] }]
+	"standingAllows": [{ "repo": "zhtmike/skills", "shapes": ["commit", "push"] }],
+	"sessionTitle": { "model": "zai/glm-5.3-flash", "maxLength": 60 }
 }
 ```
 
 `standingAllows` shapes and `approve` actions share one vocabulary —
 `commit`, `push`, `pr`, `comment`, `tag`, `release` (plus session-only
-`destructive` for approve). A bad config fences every gated op and aborts
-the session at startup.
+`destructive` for approve). `sessionTitle` is one key — a later layer
+replaces the whole section, unset fields returning to defaults (the other
+fields: `promptChars`, `timeoutMs`, `instructions`) — except `model`, which
+has no default. A bad config fences every gated op and aborts the session at
+startup.
 
 Full reference: [docs/api.md](docs/api.md) · repo guide:
 [AGENTS.md](AGENTS.md) · contributing: [CONTRIBUTING.md](CONTRIBUTING.md)

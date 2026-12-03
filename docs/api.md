@@ -1,8 +1,8 @@
 # pi-kit API reference
 
-Personal hard-boundary tools for the [pi](https://pi.dev) coding agent. One
-extension entry (`src/index.ts`), six single-word tools, two floors.
-Git-installed:
+Personal hard-boundary tools for the [pi](https://pi.dev) coding agent. Two
+extension entries: the gates (`src/index.ts` — six single-word tools, two
+floors) and the session titler (`src/session-title.ts`). Git-installed:
 
 ```
 pi install git:github.com/zhtmike/pi-kit
@@ -34,8 +34,10 @@ pi's overlay convention — defaults, then `~/.pi/agent/pi-kit.json`
 (`PI_CODING_AGENT_DIR`), then `<project>/.pi/pi-kit.json`; later layers
 overwrite keys whole (arrays replace). Any layer may be partial; unknown keys
 and invalid values throw naming the file and the valid choices. A config
-error fences the session: every gated operation blocks naming the error, and
-the process aborts (TUI shows the block and shuts down; print/JSON exit 1).
+error fences the session: every gated operation blocks naming the error, TUI
+and RPC show it at start, and the process aborts (RPC at once, the TUI after
+the first run settles — pi defers a shutdown request until then; print/JSON
+exit 1).
 
 ```jsonc
 {
@@ -44,7 +46,14 @@ the process aborts (TUI shows the block and shuts down; print/JSON exit 1).
 	"standingAllows": [                   // per-repo pre-approvals, ask-tier actions only
 		{ "repo": "zhtmike/skills", "shapes": ["commit", "push"] },
 		{ "repo": "*", "shapes": ["comment"] }
-	]
+	],
+	"sessionTitle": {                     // the session titler — one key, replaced whole by a later layer
+		"model": "zai/glm-5.3-flash",       // required, no default: an installed titler with no model throws at load
+		"maxLength": 60,                    // hard cap on the title, in code points
+		"promptChars": 2000,                // how much of the first prompt the titling model sees
+		"timeoutMs": 20000,                 // the background call's deadline
+		"instructions": "You title a coding-agent session from its first user message. …" // the titling model's system message
+	}
 }
 ```
 
@@ -53,6 +62,17 @@ Standing shapes: the ask-tier rows of the table above — `commit`, `push`,
 rejected at load.
 The `git push` owner check (`ownerLogins`) still applies under any standing
 allow; a session `destructive` grant overrides it (the all-gates override).
+
+`sessionTitle` is one key — the [session titler](#session-titles)'s whole
+section. A later layer's object replaces it whole: fields it leaves out
+return to the defaults above, not to the earlier layer (the keys-whole rule
+every key follows); unknown subkeys and invalid values throw naming
+`sessionTitle.<key>`, the file, and the valid shape. `sessionTitle.model` has
+no default — the package is installed, so the titler runs, so its model must
+be named: a config with none throws at load like any other (fence, abort), the
+error naming both config paths and the key to set; a later layer's section
+carries the model too, or it is dropped with the rest of the earlier layer's
+section.
 
 ## The checkout claim
 
@@ -332,6 +352,53 @@ trees where `.pi/` is not ignored. Refuses at thinking off/minimal/low (a
 low-thinking poster publishes nothing unverified) and in dispatched lanes
 (the parent presents, takes the approval, and posts).
 
+## Session titles
+
+The second entry, `src/session-title.ts`: one background model call names an
+interactive session (TUI and RPC — print/JSON runs are never titled) from its
+**first user prompt**, so `/resume` lists a title instead of a pasted
+paragraph. `/name` stays the override: the titler runs only while the session
+is unnamed, and a name set by hand — before the call or while it is in
+flight — wins every time (an in-flight call is aborted; a cleared name stays
+clear for the rest of the process).
+
+- **Trigger** — `before_agent_start` for a run started by a user prompt, once
+  per session id per process: a failed call is not retried in that process,
+  and a later process tries once more only while the session is still
+  unnamed. The titled text is the first user message on the active branch —
+  a resumed or forked session is titled from its first prompt, not the new
+  one — else the prompt starting the run (a fresh session persists it after
+  the event).
+- **Never blocking** — the call is fired, not awaited; the run starts on
+  schedule. `session_shutdown` aborts it, and a result arriving after a
+  session switch is discarded — the replaced session's handles are never
+  touched. Setting the name mid-run is pi's own `/name` path (a
+  `session_info` entry at the current leaf).
+- **Model** — `sessionTitle.model` (`"provider/model-id"`, the first `/`
+  splits them) and nothing else: no pick, no fallback. It is required at load
+  ([Configuration](#configuration)); a pin that is unknown or unauthenticated
+  at call time is a warning naming the fix, never a substitute model. The
+  call asks for `reasoning: "minimal"` (pi's smallest thinking budget,
+  clamped up where a model lacks the level), caps the answer at 4 ×
+  `maxLength` tokens (floor 64; pi adds the thinking budget on top), sends no
+  cache, and is cut at `timeoutMs`.
+- **The title** — the model's reply is reduced to plain text: the first
+  line that still holds text once peeled — fences and markdown markers off,
+  then a `Title:`/`标题：` label, wrapping quotes, and a leading bullet peeled
+  in rounds, since wrappers nest — whitespace collapsed, the sentence
+  period dropped, then capped at `maxLength` code points (cut back to the
+  last space when one sits past the half-way mark). The titling model sees
+  `instructions`, the code-owned cap line, two message → title examples (the
+  format and the language rule shown, not told), and the first `promptChars`
+  code points of the prompt fenced in `<message>` with the task restated beside
+  it — the first prompt often carries instructions of its own, and a light
+  model follows the last instruction it sees. An empty result, an error, or the
+  deadline is one `warning` notification naming the cause — the session stays
+  unnamed.
+- **Config** — the `sessionTitle` section: `model` (required), `maxLength`,
+  `promptChars`, `timeoutMs`, `instructions`. A config error registers
+  nothing: the gate entry's fence owns the abort.
+
 ## Result hints
 
 Tool results chain the workflow with one bracketed `[next: …]` line,
@@ -357,8 +424,10 @@ the audit line lives in the transcript, never the footer.
 
 ## Non-goals
 
-No judgment gating, no MCP, no network beyond the user's gh CLI (the `post`
-tool rides its authentication), no cross-harness portability, no publish.
+No judgment gating, no MCP, no network of its own beyond the user's gh CLI
+(the `post` tool rides its authentication) and the titler's one model call,
+which rides the session's configured provider, no cross-harness portability,
+no publish.
 The floor is a forgetting backstop, not a sandbox.
 Standing-assumption residue, documented rather than gated: git aliases
 (`git config --get alias.<word>` shows any that appear), `GIT_CONFIG_*`

@@ -58,14 +58,15 @@ function ok(text: string, details: any = {}): AgentToolResult {
  * The init fence: block everything gated naming the error, then
  * abort — ctx.shutdown() in TUI/RPC (deferred until idle; the handler is the
  * fence meanwhile), process.exit(1) in print/JSON (the runner's default
- * shutdown handler is empty; buffered stdout may be lost — accepted).
+ * shutdown handler is empty; buffered stdout may be lost — accepted). The TUI
+ * only acts on that shutdown after a run settles, so the reason is shown at
+ * start — a required key missing on first launch must not read as a hang.
  */
 function fenceOff(pi: ExtensionAPI, msg: string): void {
-	pi.on("tool_call", async () => ({
-		block: true,
-		reason: `pi-kit config is invalid — ${msg}. Fix the file and restart; every gated operation blocks until then.`,
-	}));
+	const reason = `pi-kit config is invalid — ${msg}. Fix the file and restart; every gated operation blocks until then.`;
+	pi.on("tool_call", async () => ({ block: true, reason }));
 	pi.on("session_start", (_event, ctx) => {
+		if (ctx.hasUI) ctx.ui.notify(reason, "error");
 		if (ctx.mode === "tui" || ctx.mode === "rpc") ctx.shutdown();
 		else process.exit(1);
 	});

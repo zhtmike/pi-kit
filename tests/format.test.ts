@@ -28,6 +28,7 @@ import {
 	postGhFailedReason,
 	postRepoUnresolvedReason,
 	postThreadAnchors,
+	sessionTitleFailedNotice,
 	uncoveredReason,
 	worktreeNextHint,
 } from "../src/format.ts";
@@ -190,6 +191,10 @@ t("post's thread list names each moved anchor; the gh failure keeps GitHub's bod
 	assert.equal(serverError.length, 2);
 	assert.equal(serverError[1], "GitHub: Validation Failed — comments[data][line]: invalid");
 	assert.equal(postGhFailedReason("POST", "repos/o/r/pulls", 1, "", "raw failure text", 2), "gh api POST repos/o/r/pulls failed (exit 1): raw failure text");
+});
+
+t("the titler's failure notice carries the reason whole — the reason names the fix", () => {
+	assert.equal(sessionTitleFailedNotice("sessionTitle.model 'x/y' is not a known model"), "pi-kit: session title not set — sessionTitle.model 'x/y' is not a known model");
 });
 
 process.exit(failures === 0 ? 0 : 1);

@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.9.0 — 2026-12-03
+
+Sessions name themselves — a second entry titles them from the first prompt.
+
+- **`/resume` listed pasted paragraphs.** A session without a name shows its
+  first message, and a first message is often a stack trace or a spec. The new
+  entry `src/session-title.ts` makes one background model call on the first
+  user prompt of an interactive session and stores the reply as the name
+  (`pi.setSessionName`) — never awaited by the run, once per session id per
+  process, and never over a name set by hand: checked at trigger and again
+  at set time, a `/name` while the call is in flight aborts it, a cleared
+  name stays clear. A resumed or forked session is titled from its first
+  prompt; print/JSON runs are never titled (the trigger needs a UI).
+- **The titling model is the configured one — nothing else.** `sessionTitle.model`
+  names it (`"provider/model-id"`); there is no pick and no fallback, and the
+  key is required: with the package installed, a config without it throws at
+  load like any other config error (fence, abort, the error naming both config
+  paths and the key to set). A pin unknown or unauthenticated at call time is
+  a warning naming the fix.
+- **The request is shaped for a light model.** The configured instructions,
+  the cap line, and two message → title examples (English and Chinese — the
+  format and the language rule shown, not told) form the system prompt; the
+  user turn restates the task beside the prompt, fenced in `<message>` — the
+  first prompt often carries instructions of its own, and a small model follows
+  the last instruction it sees. Reasoning is asked at `minimal`, and the answer
+  is capped at 4 × `maxLength` tokens (pi adds the thinking budget on top);
+  no prompt cache is sent, and the call is cut at `timeoutMs`.
+- **The reply becomes a plain title.** The first line that still holds text
+  once peeled — fences and markdown markers off, then a `Title:`/`标题：`
+  label, wrapping quotes, and a leading bullet peeled in rounds, since
+  wrappers nest — whitespace collapsed; the sentence period dropped; capped
+  at `maxLength` code points, cut back to the last space when one sits past
+  the half-way mark. An empty result, an error, or the deadline is one
+  warning — the session stays unnamed.
+- **Every knob is config, keys whole.** `sessionTitle` joins `pi-kit.json`
+  as one key: `model` (required — no default), `maxLength`, `promptChars`,
+  `timeoutMs`, `instructions` — a partial object takes defaults, a later
+  layer replaces the whole section (and so must carry the model too), unknown
+  subkeys and bad values throw naming `sessionTitle.<key>`, the file, and
+  the valid shape. A config error registers nothing in the titler; the gate
+  entry's fence owns the abort.
+- **The fence says why.** A config error now shows its reason in the TUI and
+  RPC at session start (an error line, the same text the blocked tool results
+  carry). The TUI only acts on a shutdown request after a run settles, so a
+  missing required key on first launch would otherwise have read as a hang.
+
 ## 0.8.0 — 2026-12-02
 
 The destructive gate is gone — the dialogs stopped too many runs.

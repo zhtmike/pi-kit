@@ -313,3 +313,10 @@ export function unparseableRemoteReason(url: string, base: string, head: string,
 export function draftKeptNote(file: string): string {
 	return `(the draft file is written at ${file} — open the PR by hand from it)`;
 }
+
+// --- session titles -------------------------------------------------------------------------
+
+/** The notify line when a session stays unnamed — the reason names the fix (docs/api.md, Session titles). */
+export function sessionTitleFailedNotice(reason: string): string {
+	return `pi-kit: session title not set — ${reason}`;
+}

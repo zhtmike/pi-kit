@@ -9,10 +9,10 @@ npm test          # plain-node suites on the pure cores (no framework, no instal
 npx tsc --noEmit  # after: npm install --no-save typescript@7.0.2 @types/node@24 @earendil-works/pi-coding-agent
 ```
 
-The pure modules under `src/**` import no host package — only `src/index.ts`,
-the glue entry, does — which is what keeps the tests zero-install
-and the typecheck the only place host drift shows. Node ≥ 22.19.0 (unflagged
-type-stripping floor).
+The pure modules under `src/**` import no host package — only the glue
+entries (`src/index.ts`, `src/session-title.ts`) do — which is what keeps
+the tests zero-install and the typecheck the only place host drift shows.
+Node ≥ 22.19.0 (unflagged type-stripping floor).
 
 Every behavior change ships with a unit test in the same change. Tool
 schemas, `docs/api.md`, and `AGENTS.md` move together — they are one contract

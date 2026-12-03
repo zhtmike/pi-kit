@@ -6,18 +6,20 @@ Guidance for AI agents working in this repository.
 
 `pi-kit` is a personal [pi](https://pi.dev) extensions package (pi ≥ 1.4.0) —
 hard-boundary tools for the owner's machines: a checkout claim (one live
-session per git work tree), a git/gh approval floor, and review-surface
-scaffolds. It is git-installed (`pi install git:github.com/zhtmike/pi-kit`),
-never published to npm. Read [docs/api.md](docs/api.md) first — it is the
-user-facing contract; tool schemas are the model-facing half of the same
-contract. When code and docs disagree, that is a bug in one of them; fix the
-disagreement, not just the code. Non-goals (docs/api.md): no judgment
-gating, no MCP, no network beyond the user's gh CLI, no cross-harness
+session per git work tree), a git/gh approval floor, review-surface
+scaffolds, and an automatic session titler. It is git-installed
+(`pi install git:github.com/zhtmike/pi-kit`), never published to npm. Read
+[docs/api.md](docs/api.md) first — it is the user-facing contract; tool
+schemas are the model-facing half of the same contract. When code and docs
+disagree, that is a bug in one of them; fix the disagreement, not just the
+code. Non-goals (docs/api.md): no judgment gating, no MCP, no network of its
+own beyond the user's gh CLI and the titler's model call, no cross-harness
 portability, no publish.
 
 Surface discipline: the settled tools are the whole surface — `checkout`,
-`approve`, `commit`, `bind`, `draft`, `post`; no slash commands, no
-new option, state, or action without a payer against docs/api.md. Tool
+`approve`, `commit`, `bind`, `draft`, `post`; the titler adds no tool or
+command; no slash commands, no new option, state, or action without a payer
+against docs/api.md. Tool
 descriptions stay lean (purpose, workflow skeleton, semantics the parameter
 names don't carry, warnings code cannot enforce) — schema text rides every
 request, so a description that grows past that core is a defect; workflow
@@ -26,7 +28,9 @@ The full reference never enters context.
 
 ## Layout
 
-- `src/index.ts` — the ONE manifest entry and all glue: config fence, the claim floor (registered first — its block short-circuits before any ask dialog), the git/gh bash floor, the six tools, dialogs, quit hygiene, the footer sink
+- `src/index.ts` — the gate entry (first in the manifest) and all gate glue: config fence, the claim floor (registered first — its block short-circuits before any ask dialog), the git/gh bash floor, the six tools, dialogs, quit hygiene, the footer sink
+- `src/session-title.ts` — the second manifest entry: the session titler's glue (one background model call per interactive session, never over a hand-set name)
+- `src/title.ts` — the titler's pure core: first-prompt selection, request, model resolution, title sanitizer
 - `src/classify.ts` — the tier table (pure)
 - `src/claim.ts` / `src/claimrun.ts` / `src/stamp.ts` — claim rows, runner, stamp/lock IO
 - `src/approvals.ts` — the gate-action vocabulary, shape→action map, session-approval record/replay core (pure; recognition is the agent's judgment via `approve`)
@@ -48,13 +52,13 @@ The full reference never enters context.
 - Handler registration order inside `src/index.ts` is the short-circuit order — the claim floor registers before the git/gh floor; cross-package order is pi's (loose extensions load first — assumed absent on the owner's machines).
 - The bash floors are token-grade, not a shell AST: git and gh both gate by blacklist — only the high-risk rows of docs/api.md gate, everything else allows (an unknown global flag asks). The redirection/script, alias-injection, and exotic-writer tunnels are named in docs/api.md, not "fixed" with a parser.
 - Standing assumptions recorded, not enforced: no git aliases on the owner's machines (if one appears, `git config --get alias.<word>` shows the expansion before trusting the aliased command); a human-run `git clean -fdx`/`git stash -u` destroys `.pi/worktrees/*` (nested worktrees are invisible to it).
-- Config is pi's overlay convention at both layers (`~/.pi/agent/pi-kit.json`, `.pi/pi-kit.json`); unknown keys and destructive/refuse standing shapes throw at load.
+- Config is pi's overlay convention at both layers (`~/.pi/agent/pi-kit.json`, `.pi/pi-kit.json`); unknown keys, destructive/refuse standing shapes, and a session titler with no model throw at load.
 - Tabs for indentation; WHY-comments only, two lines max; no PR/issue citations in comments.
 - Every behavior change ships with a unit test in the same change; run `npm test` and `npx tsc --noEmit` before declaring done.
 
 ## Testing
 
-`npm test` (eleven plain-node suites on the pure cores) and the typecheck gates
+`npm test` (twelve plain-node suites on the pure cores) and the typecheck gates
 in CI (floor 1.4.0, canary latest). UI/event wiring is proven by live runs —
 the proving scenarios live in the repo's design history; when you exercise
 one, record what ran in the PR description.
