@@ -634,7 +634,7 @@ export default function (pi: ExtensionAPI) {
 					description: "kind review: clean | minor | blocking (the summary verdict); kind reply: addressed | skipped — pick per kind",
 				}),
 			),
-			text: Type.Optional(Type.String({ description: "kind review: the body below the verdict line (findings, coverage, accounting) — no AI-assistance disclosure; the tool appends the footer" })),
+			text: Type.Optional(Type.String({ description: "kind review: the summary text below the verdict line (findings, coverage, accounting) — the review kind's prose param is `text`; `comment` and `pr` use `body` — no AI-assistance disclosure; the tool appends the footer" })),
 			comments: Type.Optional(
 				Type.Array(
 					Type.Object({
@@ -642,14 +642,14 @@ export default function (pi: ExtensionAPI) {
 						line: Type.Number({ description: "The line the thread anchors to (right side); outside the file's hunks it moves to the nearest diffed line", minimum: 1 }),
 						severity: stringEnum(["blocking", "minor"] as const, { description: "The finding's severity — the thread opens with it" }),
 						label: Type.Optional(Type.String({ description: "A short finding id the summary text refers to (C1, R3) — one token, unique across the review" })),
-						cites: Type.Optional(Type.String({ description: "The finding's own location when it is outside the diff (path:line, a file) — rendered before the ask" })),
+						cites: Type.Optional(Type.String({ description: "The finding's own location when it is outside the diff, as one string (`path:line` or a file; several locations comma-separated in that string) — rendered before the ask" })),
 						ask: Type.String({ description: "One imperative ask — the thread's body" }),
 						fact: Type.Optional(Type.String({ description: "At most one fact (a sibling path rides here)" })),
 					}),
 					{ description: "kind review: the inline threads, anchored at file:line" },
 				),
 			),
-			body: Type.Optional(Type.String({ description: "kind comment/pr: the posted body, verbatim (kind comment: no AI-assistance disclosure — the tool appends the marker)" })),
+			body: Type.Optional(Type.String({ description: "kind comment/pr: the posted body, verbatim (kind review's prose is `text`; kind comment: no AI-assistance disclosure — the tool appends the marker)" })),
 			inReplyTo: Type.Optional(Type.Number({ description: "kind reply: the review-comment id answered (gh api GET repos/<o>/<r>/pulls/<n>/comments lists them)", minimum: 1 })),
 			quote: Type.Optional(Type.String({ description: "kind reply: the finding, request, or comment answered — rendered at the top as a > blockquote" })),
 			answers: Type.Optional(Type.String({ description: "kind reply: the reply's own answer, below the verdict opener" })),

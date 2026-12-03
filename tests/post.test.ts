@@ -49,7 +49,7 @@ t("missing requireds name the param and the kind", () => {
 	assert.deepEqual(validatePost({ kind: "review", comments: [] }), [
 		"kind 'review' requires number (the PR)",
 		"kind 'review' requires verdict — one of: clean, minor, blocking",
-		"kind 'review' requires text (the body below the verdict line — findings, coverage, accounting)",
+		"kind 'review' requires text (the review's summary below the verdict line — findings, coverage, accounting; comment and pr name theirs body)",
 	]);
 	const c = validatePost({ kind: "comment", number: 1 });
 	assert.equal(c.length, 1);
@@ -73,7 +73,7 @@ t("verdict tokens are kind-scoped; cross-kind params refuse naming the param", (
 	);
 	assert.equal(validatePost({ kind: "comment", number: 1, body: "x", verdict: "clean" })[0], "kind 'comment' takes no verdict — it is free prose");
 	assert.equal(validatePost({ kind: "comment", number: 1, body: "x", comments: [{ file: "a", line: 1, severity: "minor", ask: "y" }] })[0], "text/comments serve kind 'review' only");
-	assert.equal(validatePost({ kind: "review", number: 1, verdict: "clean", text: "x", body: "b" })[0], "kind 'review' takes text, not body — text is the review body");
+	assert.equal(validatePost({ kind: "review", number: 1, verdict: "clean", text: "x", body: "b" })[0], "kind 'review' takes text, not body — the review's summary is the text param (body serves comment and pr)");
 	assert.equal(validatePost({ kind: "reply", number: 1, inReplyTo: 9, verdict: "skipped", quote: "q", answers: "a", body: "b" })[0], "kind 'reply' composes its body from quote/answers — pass those, not body");
 	assert.equal(validatePost({ kind: "comment", number: 1, body: "x", title: "t" })[0], "title/base/head serve kind 'pr' only");
 	assert.equal(validatePost({ kind: "comment", number: 1, body: "x", commit: "abc" })[0], "quote/answers/commit/verification/reason serve kind 'reply' only");
@@ -159,7 +159,7 @@ t("threads: severity required; label one token and unique; cites non-empty; verd
 		"label 'C1' names two threads ('a.py:3', 'a.py:4') — each thread gets its own",
 		"label 'config contract' on 'a.py:5' is not one token — a label is a short id the summary text refers to (C1, R3…)",
 		"comment on 'a.py:6' has an empty label — drop the param or pass one token (C1, R3…)",
-		"comment on 'a.py:7' has an empty cites — drop the param or pass a location (path:line, a file)",
+		"comment on 'a.py:7' has an empty cites — drop the param or pass a location (path:line, a file; several locations as one comma-separated string)",
 	]);
 	assert.deepEqual(validatePost(review("t", { verdict: "clean", comments: [thread] })), ["verdict 'clean' means no findings — drop comments or pick minor or blocking"]);
 	assert.deepEqual(validatePost(review("t", { verdict: "clean" })), []);

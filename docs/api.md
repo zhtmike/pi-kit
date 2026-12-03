@@ -277,15 +277,17 @@ GitHub states — accepting or rejecting a PR remains a human action.
 - kind `review`: `number`, `verdict` (`clean` — "no findings" / `minor` —
   "no blocking findings; everything below is cleanup-grade" / `blocking` —
   "blocking findings below" — register-free severity glosses, fixed),
-  `text` (the body below the verdict line: findings, coverage, accounting —
-  no disclosure of its own; the footer is the tool's), `comments[]` of
+  `text` (the review's summary below the verdict line: findings, coverage,
+  accounting — the review kind's prose param; comment and pr name theirs
+  `body`; no disclosure of its own; the footer is the tool's), `comments[]` of
   `{file, line, severity, label?, cites?, ask, fact?}` — inline threads.
   `severity` is `blocking` or `minor` (never `clean` — clean means no
   threads) and opens the thread as `[severity]`; `label` is a short finding
   id the summary text refers to (`C1`) — one token, unique across the
   review — rendered bold before the severity; `cites` is the finding's own
-  location when it is outside the diff, rendered between the severity and
-  the ask. The posted summary is the verdict line, the text, and the
+  location when it is outside the diff — one string; several locations
+  comma-separated in it — rendered between the severity and the ask.
+  The posted summary is the verdict line, the text, and the
   disclosure footer (`AI assistance (<agent>, <model>) was used for this
   review.`); each posted thread body is `**label** [severity] cites — ask —
   fact`, each optional part dropped when absent (the API anchors; a cite is

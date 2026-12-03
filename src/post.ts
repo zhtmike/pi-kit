@@ -22,7 +22,7 @@ export interface PostComment {
 	severity: CommentSeverity;
 	/** A short finding id the summary text refers to (C1, R3) — one token, unique across the review. */
 	label?: string;
-	/** The finding's own location when it is outside the diff (path:line, a file, two places) — rendered before the ask. */
+	/** The finding's own location when it is outside the diff (path:line, a file; several as one comma-separated string) — rendered before the ask. */
 	cites?: string;
 	ask: string;
 	fact?: string;
@@ -36,7 +36,7 @@ export interface PostParams {
 	number?: number;
 	/** kind review (clean/minor/blocking) and kind reply (addressed/skipped): the verdict token. */
 	verdict?: PostVerdict;
-	/** kind review: the body below the verdict line (findings, coverage, accounting). */
+	/** kind review: the review's summary below the verdict line (findings, coverage, accounting). */
 	text?: string;
 	/** kind review: the inline threads. */
 	comments?: PostComment[];
@@ -81,12 +81,12 @@ export function validatePost(p: PostParams): string[] {
 		need(p.number !== undefined, "kind 'review' requires number (the PR)");
 		need(p.verdict !== undefined, "kind 'review' requires verdict — one of: clean, minor, blocking");
 		need(p.verdict === undefined || ["clean", "minor", "blocking"].includes(p.verdict), `verdict '${p.verdict}' does not serve kind 'review' — pick clean, minor, or blocking (addressed/skipped serve kind 'reply')`);
-		need(p.text !== undefined && p.text.trim() !== "", "kind 'review' requires text (the body below the verdict line — findings, coverage, accounting)");
+		need(p.text !== undefined && p.text.trim() !== "", "kind 'review' requires text (the review's summary below the verdict line — findings, coverage, accounting; comment and pr name theirs body)");
 		if (p.text !== undefined) {
 			const line = disclosureLine(p.text);
 			if (line !== undefined) errs.push(`kind 'review' text carries its own AI-assistance disclosure at line ${line} — the tool appends the footer; drop the line`);
 		}
-		need(p.body === undefined, "kind 'review' takes text, not body — text is the review body");
+		need(p.body === undefined, "kind 'review' takes text, not body — the review's summary is the text param (body serves comment and pr)");
 		const comments = p.comments ?? [];
 		const firstWithLabel = new Map<string, string>();
 		for (const c of comments) {
@@ -104,7 +104,7 @@ export function validatePost(p: PostParams): string[] {
 				if (first === undefined) firstWithLabel.set(label, where);
 				else errs.push(`label '${label}' names two threads ('${first}', '${where}') — each thread gets its own`);
 			}
-			if (c.cites !== undefined) need(c.cites.trim() !== "", `comment on '${where}' has an empty cites — drop the param or pass a location (path:line, a file)`);
+			if (c.cites !== undefined) need(c.cites.trim() !== "", `comment on '${where}' has an empty cites — drop the param or pass a location (path:line, a file; several locations as one comma-separated string)`);
 		}
 		if (p.verdict === "clean") need(comments.length === 0, "verdict 'clean' means no findings — drop comments or pick minor or blocking");
 		if (p.verdict === "minor") {

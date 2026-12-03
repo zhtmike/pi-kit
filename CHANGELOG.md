@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.1 — 2026-12-03
+
+`post`'s parameter descriptions say what the schema wants.
+
+- **Two descriptions read against their own schema.** `cites` is plural but
+  takes one string, and its description never said so — a list is the
+  natural reading, and the schema's rejection names no remedy. `text`'s
+  description called it "the body" while `comment` and `pr` name theirs
+  `body`, so the natural call was `body` and only the validation hint
+  could redirect it. Both now state the contract up front — `cites` is one
+  string, several locations comma-separated; `text` is the review kind's
+  prose param, `comment` and `pr` use `body` — and the three validation
+  hints say the same. No schema change: the shapes were right, their
+  descriptions were not.
+
 ## 0.9.0 — 2026-12-03
 
 Sessions name themselves — a second entry titles them from the first prompt.
