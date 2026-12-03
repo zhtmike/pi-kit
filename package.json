@@ -1,6 +1,6 @@
 {
 	"name": "pi-kit",
-	"version": "0.9.1",
+	"version": "0.9.2",
 	"description": "Personal hard-boundary tools for the pi coding agent: checkout claim, git/gh approval floors, review-surface scaffolds, auto session titles",
 	"author": "Mike Cheung",
 	"keywords": [
@@ -24,8 +24,7 @@
 	},
 	"pi": {
 		"extensions": [
-			"./src/index.ts",
-			"./src/session-title.ts"
+			"./src/index.ts"
 		]
 	}
 }

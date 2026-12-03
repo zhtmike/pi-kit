@@ -28,8 +28,7 @@ The full reference never enters context.
 
 ## Layout
 
-- `src/index.ts` — the gate entry (first in the manifest) and all gate glue: config fence, the claim floor (registered first — its block short-circuits before any ask dialog), the git/gh bash floor, the six tools, dialogs, quit hygiene, the footer sink
-- `src/session-title.ts` — the second manifest entry: the session titler's glue (one background model call per interactive session, never over a hand-set name)
+- `src/index.ts` — the ONE manifest entry and all glue: config fence, the claim floor (registered first — its block short-circuits before any ask dialog), the git/gh bash floor, the six tools, dialogs, quit hygiene, the footer sink, the session titler (one background model call per interactive session, never over a hand-set name)
 - `src/title.ts` — the titler's pure core: first-prompt selection, request, model resolution, title sanitizer
 - `src/classify.ts` — the tier table (pure)
 - `src/claim.ts` / `src/claimrun.ts` / `src/stamp.ts` — claim rows, runner, stamp/lock IO

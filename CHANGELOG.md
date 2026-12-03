@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.2 — 2026-12-03
+
+The titler folds into the one entry.
+
+- **`[Extensions]` listed the package twice.** The titler shipped as a second
+  manifest entry, so the startup listing read `zhtmike/pi-kit:src,
+  zhtmike/pi-kit:src/session-title.ts`, both entries loaded the same config
+  file, and the titler's config-error handling leaned on the other entry's
+  fence. One glue entry over pure modules is this repo's layout rule; the
+  titler's handlers now live in `src/index.ts` beside the tools, over the
+  same `loadConfig()` and fence, and `src/session-title.ts` is gone. No
+  behavior change.
+
 ## 0.9.1 — 2026-12-03
 
 `post`'s parameter descriptions say what the schema wants.

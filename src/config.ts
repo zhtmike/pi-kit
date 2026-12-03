@@ -38,7 +38,7 @@ export interface PiKitConfig {
 	ownerLogins: string[];
 	/** Per-repo standing pre-approvals (tools and ask-tier command shapes). */
 	standingAllows: StandingAllow[];
-	/** The session titler (session-title.ts). */
+	/** The session titler (title.ts). */
 	sessionTitle: SessionTitleConfig;
 }
 

@@ -1,8 +1,8 @@
 # pi-kit API reference
 
-Personal hard-boundary tools for the [pi](https://pi.dev) coding agent. Two
-extension entries: the gates (`src/index.ts` — six single-word tools, two
-floors) and the session titler (`src/session-title.ts`). Git-installed:
+Personal hard-boundary tools for the [pi](https://pi.dev) coding agent. One
+extension entry (`src/index.ts`): six single-word tools, two floors, and
+the session titler. Git-installed:
 
 ```
 pi install git:github.com/zhtmike/pi-kit
@@ -356,13 +356,12 @@ low-thinking poster publishes nothing unverified) and in dispatched lanes
 
 ## Session titles
 
-The second entry, `src/session-title.ts`: one background model call names an
-interactive session (TUI and RPC — print/JSON runs are never titled) from its
-**first user prompt**, so `/resume` lists a title instead of a pasted
-paragraph. `/name` stays the override: the titler runs only while the session
-is unnamed, and a name set by hand — before the call or while it is in
-flight — wins every time (an in-flight call is aborted; a cleared name stays
-clear for the rest of the process).
+One background model call names an interactive session (TUI and RPC —
+print/JSON runs are never titled) from its **first user prompt**, so `/resume`
+lists a title instead of a pasted paragraph. `/name` stays the override: the
+titler runs only while the session is unnamed, and a name set by hand — before
+the call or while it is in flight — wins every time (an in-flight call is
+aborted; a cleared name stays clear for the rest of the process).
 
 - **Trigger** — `before_agent_start` for a run started by a user prompt, once
   per session id per process: a failed call is not retried in that process,
@@ -398,8 +397,8 @@ clear for the rest of the process).
   deadline is one `warning` notification naming the cause — the session stays
   unnamed.
 - **Config** — the `sessionTitle` section: `model` (required), `maxLength`,
-  `promptChars`, `timeoutMs`, `instructions`. A config error registers
-  nothing: the gate entry's fence owns the abort.
+  `promptChars`, `timeoutMs`, `instructions`. A config error takes the
+  same fence as every other key (Configuration).
 
 ## Result hints
 

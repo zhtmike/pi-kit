@@ -1,5 +1,5 @@
 /**
- * Session titles — the pure core behind session-title.ts: which text is titled
+ * Session titles — the pure core behind the titler in index.ts: which text is titled
  * (the first real user message on the active branch, else the prompt starting
  * the run), the titling request, the titling model (the configured one or none
  * — never a pick), and the sanitizer that turns a model reply into a plain-text

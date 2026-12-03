@@ -1,7 +1,7 @@
 # pi-kit
 
-Personal hard-boundary tools for the [pi](https://pi.dev) coding agent — two
-extension entries: six gated tools over two floors, and an automatic
+Personal hard-boundary tools for the [pi](https://pi.dev) coding agent — one
+extension entry: six gated tools over two floors, and an automatic
 session titler. Git-installed, never published; no runtime dependencies
 beyond the pi host.
 
@@ -42,7 +42,7 @@ ride runtime refusals and the hints, not prose that bills on every request.
 
 ## Session titles
 
-The second entry names an interactive session from its first user prompt —
+The entry also names an interactive session from its first user prompt —
 one background model call, never awaited by the run, once per session,
 never over a name set by hand — so `/resume` lists a title instead of a
 pasted paragraph. `sessionTitle.model` names the titling model and nothing
