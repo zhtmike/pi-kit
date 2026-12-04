@@ -580,11 +580,13 @@ export default function (pi: ExtensionAPI) {
 			assistance: Type.Optional(Type.String({ description: "AI-assistance section content when the body carries none: what the agent did, what the human reviewed and stands behind" })),
 			base: Type.Optional(Type.String({ description: "Base branch (default: the remote HEAD branch, else 'main')" })),
 			head: Type.Optional(Type.String({ description: "Head branch (default: the current branch)" })),
+			targetDir: Type.Optional(Type.String({ description: "Operate on the repo containing this path — default: the session's cwd; the draft lands in that repo's root and reads its template and remote" })),
 		}),
 
 		async execute(_id, params, _signal, _onUpdate, ctx) {
-			const treeRoot = await gitRootOf(exec, ctx.cwd ?? process.cwd());
-			if (treeRoot === null) throw new Error(F.notInGitTreeReason(ctx.cwd ?? process.cwd()));
+			const startDir = targetOrCwd(params.targetDir, ctx.cwd ?? process.cwd());
+			const treeRoot = await gitRootOf(exec, startDir);
+			if (treeRoot === null) throw new Error(F.notInGitTreeReason(startDir));
 			// Precondition first: an unborn branch has no head and no base..head range —
 			// name it, never leak the git fatal.
 			const headOk = await exec("git", ["rev-parse", "--verify", "HEAD"], { cwd: treeRoot });
