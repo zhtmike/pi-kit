@@ -4,7 +4,7 @@ Guidance for AI agents working in this repository.
 
 ## What this is
 
-`pi-kit` is a personal [pi](https://pi.dev) extensions package (pi ≥ 1.4.0) —
+`pi-kit` is a personal [pi](https://pi.dev) extensions package (pi ≥ 1.7.0) —
 hard-boundary tools for the owner's machines: a checkout claim (one live
 session per git work tree), a git/gh approval floor, review-surface
 scaffolds, and an automatic session titler. It is git-installed
@@ -58,6 +58,6 @@ The full reference never enters context.
 ## Testing
 
 `npm test` (twelve plain-node suites on the pure cores) and the typecheck gates
-in CI (floor 1.4.0, canary latest). UI/event wiring is proven by live runs —
+in CI (floor 1.7.0, canary latest). UI/event wiring is proven by live runs —
 the proving scenarios live in the repo's design history; when you exercise
 one, record what ran in the PR description.

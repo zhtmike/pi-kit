@@ -44,6 +44,8 @@ import { expandShellPath, slugify, UNEXPANDED_RE } from "./util.ts";
 import * as F from "./format.ts";
 
 const APPROVAL_ENTRY = "pi-kit-approvals";
+/** Every approval dialog is a permission request: program-status terminals (OSC 7501) show it as one, not as a question. */
+const PERMISSION_DIALOG = { blockedKind: "permission" } as const;
 
 /**
  * `Type.Unsafe` keeps the literal-union typing that `defineTool`'s TypeBox inference reads;
@@ -271,7 +273,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			if (ctx.hasUI) {
 				const options = action !== undefined ? [...F.DIALOG_CHOICES_SESSION] : [...F.DIALOG_CHOICES_ONCE_REFUSE];
-				const choice = await ctx.ui.select([F.askDialogTitle(), F.previewCommand(event.input.command), ...(c.reason ?? "").split("\n")].filter((l) => l !== "").join("\n"), options);
+				const choice = await ctx.ui.select([F.askDialogTitle(), F.previewCommand(event.input.command), ...(c.reason ?? "").split("\n")].filter((l) => l !== "").join("\n"), options, PERMISSION_DIALOG);
 				if (choice === undefined || choice === "Refuse") return { block: true, reason: F.dialogRefusedReason(event.input.command) };
 				let via = "dialog (approve once)";
 				if (action !== undefined && choice === "Approve for this session") {
@@ -511,7 +513,7 @@ export default function (pi: ExtensionAPI) {
 				approvalSource = "session approval";
 			} else if (ctx.hasUI) {
 				const message = commitMessage(params, identity);
-				const choice = await ctx.ui.select([F.commitDialogTitle(), stat.stdout.trim(), "", message].join("\n"), [...F.DIALOG_CHOICES_SESSION]);
+				const choice = await ctx.ui.select([F.commitDialogTitle(), stat.stdout.trim(), "", message].join("\n"), [...F.DIALOG_CHOICES_SESSION], PERMISSION_DIALOG);
 				if (choice === undefined || choice === "Refuse") throw new Error("commit refused in dialog");
 				approvalSource = "dialog";
 				if (choice === "Approve for this session") {
@@ -745,7 +747,7 @@ export default function (pi: ExtensionAPI) {
 			} else if (grants.has(action)) {
 				approvalSource = "session approval";
 			} else if (ctx.hasUI) {
-				const choice = await ctx.ui.select(F.postDialogBody(target, submitted), [...F.DIALOG_CHOICES_SESSION]);
+				const choice = await ctx.ui.select(F.postDialogBody(target, submitted), [...F.DIALOG_CHOICES_SESSION], PERMISSION_DIALOG);
 				if (choice === undefined || choice === "Refuse") throw new Error(F.dialogRefusedReason(`post (kind ${params.kind}) → ${target}`));
 				approvalSource = "dialog";
 				if (choice === "Approve for this session") {
