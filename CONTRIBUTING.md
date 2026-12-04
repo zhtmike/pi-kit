@@ -22,7 +22,7 @@ in three places.
 
 1. Branch from `main`.
 2. `npm test` + typecheck green locally; CI runs both (test matrix + a
-   typecheck floor against pi 1.4.0 + a `continue-on-error` canary against
+   typecheck floor against pi 1.7.0 + a `continue-on-error` canary against
    pi latest).
 3. PR → review → merge to `main`. The repo is never published to npm and
    carries no release workflow; version bumps in `package.json` mark install

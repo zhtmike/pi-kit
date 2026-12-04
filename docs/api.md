@@ -178,7 +178,8 @@ quit, survive compaction (session entries), replay in file order, and show
 on the footer as action names (`approved: commit, push`; the quoted source
 lives in the session entry — the audit trail, not the footer). Dialog
 "for-this-session" clicks use
-the same record. A named `commit` or `push` covers every later matching op
+the same record. To a terminal that supports program status (OSC 7501), every
+approval dialog reports a permission request, not a question. A named `commit` or `push` covers every later matching op
 until quit — new files, public signatures, new dependencies, >50 lines
 included. `push` stays
 owner-checked except under the coarse grant; refuse-tier shapes are covered only by a session `destructive` grant (the all-gates override — standing allows never reach it), and a covered gh post waives its `--body-file` bind the same way a pre-approved commit waives its bind.
@@ -252,7 +253,9 @@ behind — appended as the `## AI assistance` section when the body carries
 none; a body with no section and no param refuses, and passing `assistance`
 while the body already carries the section refuses too — put the text
 inside it or drop the param), optional `base`/`head`
-(defaults: remote HEAD branch / current branch). Where a PR template exists
+(defaults: remote HEAD branch / current branch), `targetDir` (optional:
+operate on the repo containing this path — default: the session's cwd; the
+draft lands in that repo's root and reads its template and remote). Where a PR template exists
 it is the envelope — a single file (`.github/PULL_REQUEST_TEMPLATE.md`,
 `PULL_REQUEST_TEMPLATE.md`, `docs/PULL_REQUEST_TEMPLATE.md`, either case) or
 a template directory (`.github/PULL_REQUEST_TEMPLATE/` — `default.md`, else

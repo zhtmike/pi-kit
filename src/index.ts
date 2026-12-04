@@ -44,6 +44,8 @@ import { expandShellPath, slugify, UNEXPANDED_RE } from "./util.ts";
 import * as F from "./format.ts";
 
 const APPROVAL_ENTRY = "pi-kit-approvals";
+/** Every approval dialog is a permission request: program-status terminals (OSC 7501) show it as one, not as a question. */
+const PERMISSION_DIALOG = { blockedKind: "permission" } as const;
 
 /**
  * `Type.Unsafe` keeps the literal-union typing that `defineTool`'s TypeBox inference reads;
@@ -271,7 +273,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			if (ctx.hasUI) {
 				const options = action !== undefined ? [...F.DIALOG_CHOICES_SESSION] : [...F.DIALOG_CHOICES_ONCE_REFUSE];
-				const choice = await ctx.ui.select([F.askDialogTitle(), F.previewCommand(event.input.command), ...(c.reason ?? "").split("\n")].filter((l) => l !== "").join("\n"), options);
+				const choice = await ctx.ui.select([F.askDialogTitle(), F.previewCommand(event.input.command), ...(c.reason ?? "").split("\n")].filter((l) => l !== "").join("\n"), options, PERMISSION_DIALOG);
 				if (choice === undefined || choice === "Refuse") return { block: true, reason: F.dialogRefusedReason(event.input.command) };
 				let via = "dialog (approve once)";
 				if (action !== undefined && choice === "Approve for this session") {
@@ -511,7 +513,7 @@ export default function (pi: ExtensionAPI) {
 				approvalSource = "session approval";
 			} else if (ctx.hasUI) {
 				const message = commitMessage(params, identity);
-				const choice = await ctx.ui.select([F.commitDialogTitle(), stat.stdout.trim(), "", message].join("\n"), [...F.DIALOG_CHOICES_SESSION]);
+				const choice = await ctx.ui.select([F.commitDialogTitle(), stat.stdout.trim(), "", message].join("\n"), [...F.DIALOG_CHOICES_SESSION], PERMISSION_DIALOG);
 				if (choice === undefined || choice === "Refuse") throw new Error("commit refused in dialog");
 				approvalSource = "dialog";
 				if (choice === "Approve for this session") {
@@ -578,11 +580,13 @@ export default function (pi: ExtensionAPI) {
 			assistance: Type.Optional(Type.String({ description: "AI-assistance section content when the body carries none: what the agent did, what the human reviewed and stands behind" })),
 			base: Type.Optional(Type.String({ description: "Base branch (default: the remote HEAD branch, else 'main')" })),
 			head: Type.Optional(Type.String({ description: "Head branch (default: the current branch)" })),
+			targetDir: Type.Optional(Type.String({ description: "Operate on the repo containing this path — default: the session's cwd; the draft lands in that repo's root and reads its template and remote" })),
 		}),
 
 		async execute(_id, params, _signal, _onUpdate, ctx) {
-			const treeRoot = await gitRootOf(exec, ctx.cwd ?? process.cwd());
-			if (treeRoot === null) throw new Error(F.notInGitTreeReason(ctx.cwd ?? process.cwd()));
+			const startDir = targetOrCwd(params.targetDir, ctx.cwd ?? process.cwd());
+			const treeRoot = await gitRootOf(exec, startDir);
+			if (treeRoot === null) throw new Error(F.notInGitTreeReason(startDir));
 			// Precondition first: an unborn branch has no head and no base..head range —
 			// name it, never leak the git fatal.
 			const headOk = await exec("git", ["rev-parse", "--verify", "HEAD"], { cwd: treeRoot });
@@ -745,7 +749,7 @@ export default function (pi: ExtensionAPI) {
 			} else if (grants.has(action)) {
 				approvalSource = "session approval";
 			} else if (ctx.hasUI) {
-				const choice = await ctx.ui.select(F.postDialogBody(target, submitted), [...F.DIALOG_CHOICES_SESSION]);
+				const choice = await ctx.ui.select(F.postDialogBody(target, submitted), [...F.DIALOG_CHOICES_SESSION], PERMISSION_DIALOG);
 				if (choice === undefined || choice === "Refuse") throw new Error(F.dialogRefusedReason(`post (kind ${params.kind}) → ${target}`));
 				approvalSource = "dialog";
 				if (choice === "Approve for this session") {

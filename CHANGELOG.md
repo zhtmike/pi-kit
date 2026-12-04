@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.10.0 — 2026-12-03
+
+The pi floor is 1.7.0, and the approval dialogs say what they are.
+
+- **Breaking: the pi floor is 1.7.0.** pi 1.4.0's RPC mode ignored an
+  extension's `ctx.shutdown()` requested at session start (fixed in 1.5.1),
+  so a config-fenced RPC session stayed up until the client's next command
+  instead of aborting; `blockedKind` is typed since 1.6.1. CI's typecheck
+  leg pins pi-coding-agent and pi-ai at 1.7.0 (the canary against `latest`
+  stays); machines below the floor run `pi update`.
+- **Approval dialogs report `permission`.** The gated-command, commit and
+  post dialogs are selects that approve an action, and pi reports a select
+  as a question by default. They now pass `blockedKind: "permission"`, so a
+  terminal or dashboard that supports program status (OSC 7501) shows them
+  as permission requests. tmux and screen receive no reports either way;
+  the RPC dialog protocol is unchanged.
+- **`draft` takes `targetDir`.** `bind` and `commit` have taken it since
+  0.3.2, which let `draft` stay cwd-bound; the first cross-repo PR
+  exercise hit that line — the draft landed in the session repo's root
+  with a compare URL for the wrong repo. `draft` now resolves `targetDir`
+  the same way they do and keys everything off that tree: the file, the
+  template, the branches, the push remote, the landed commits.
+
 ## 0.9.2 — 2026-12-03
 
 The titler folds into the one entry.
