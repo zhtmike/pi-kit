@@ -3,6 +3,7 @@ import { identityFrom } from "../src/identity.ts";
 import {
 	approveBody,
 	approveNextHint,
+	sectionOffNotice,
 	approvalRecordFailedReason,
 	bindBody,
 	bindUnboundReason,
@@ -195,6 +196,10 @@ t("post's thread list names each moved anchor; the gh failure keeps GitHub's bod
 
 t("the titler's failure notice carries the reason whole — the reason names the fix", () => {
 	assert.equal(sessionTitleFailedNotice("sessionTitle.model 'x/y' is not a known model"), "pi-kit: session title not set — sessionTitle.model 'x/y' is not a known model");
+});
+
+t("a soft section turned off by its config names the section, then carries the diagnostic whole", () => {
+	assert.equal(sectionOffNotice("sessionTitle", "config key 'sessionTitle.model' is not set in a or b — the session titler is off"), "pi-kit: session titler off — config key 'sessionTitle.model' is not set in a or b — the session titler is off");
 });
 
 process.exit(failures === 0 ? 0 : 1);

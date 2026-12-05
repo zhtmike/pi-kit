@@ -46,10 +46,28 @@ The entry also names an interactive session from its first user prompt —
 one background model call, never awaited by the run, once per session,
 never over a name set by hand — so `/resume` lists a title instead of a
 pasted paragraph. `sessionTitle.model` names the titling model and nothing
-else (no pick, no fallback); it is required — with the package installed, a
-config without it fails at load like any other config error. The reply is
-reduced to plain text in the prompt's language, capped at
+else (no pick, no fallback); it has no default. A config without it, or a
+pin pi cannot resolve, turns the titler off with one warning at start.
+The reply is reduced to plain text in the prompt's language, capped at
 `sessionTitle.maxLength`.
+
+## `/btw`
+
+`/btw <question>` asks one side question out of band — answered once,
+below the editor, from a snapshot of the active branch, the live run
+status, and GPU/CPU probes read through a closed, shell-free table — and
+never enters the session: nothing is written, the main run is untouched,
+the main prompt cache survives. `btw.model` names the side model with no
+default; a missing or unresolvable pin turns `/btw` off with one warning
+at start.
+
+## `/continue`
+
+After a break mid-run — the TUI lost, the process killed — `/resume` the
+session and `/continue`: it resumes the interrupted turn with one hidden
+pi-kit message (never a synthetic user prompt), confirms first when tool
+calls were interrupted with their results lost, and does nothing — with a
+notice — when the last turn completed or a run is still going.
 
 ## Configuration
 
@@ -61,7 +79,8 @@ pi's overlay convention — defaults, then `~/.pi/agent/pi-kit.json`, then
 	"agentName": "pi",
 	"ownerLogins": ["zhtmike"],
 	"standingAllows": [{ "repo": "zhtmike/skills", "shapes": ["commit", "push"] }],
-	"sessionTitle": { "model": "zai/glm-5.3-flash", "maxLength": 60 }
+	"sessionTitle": { "model": "zai/glm-5.3-flash", "maxLength": 60 },
+	"btw": { "model": "zai/glm-5.3-flash", "timeoutMs": 30000 }
 }
 ```
 
@@ -70,8 +89,9 @@ pi's overlay convention — defaults, then `~/.pi/agent/pi-kit.json`, then
 `destructive` for approve). `sessionTitle` is one key — a later layer
 replaces the whole section, unset fields returning to defaults (the other
 fields: `promptChars`, `timeoutMs`, `instructions`) — except `model`, which
-has no default. A bad config fences every gated op and aborts the session at
-startup.
+has no default. A bad gate key fences every gated op and aborts the session
+at startup; a bad `sessionTitle` or `btw` section only turns that feature
+off, with a warning at start.
 
 Full reference: [docs/api.md](docs/api.md) · repo guide:
 [AGENTS.md](AGENTS.md) · contributing: [CONTRIBUTING.md](CONTRIBUTING.md)

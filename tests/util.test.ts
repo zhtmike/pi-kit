@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { expandShellPath } from "../src/util.ts";
+import { clipLine, expandShellPath } from "../src/util.ts";
 
 let failures = 0;
 const t = (name: string, fn: () => void) => {
@@ -25,6 +25,13 @@ t("unexpandable names stay literal (resolution fails loudly)", () => {
 	assert.equal(expandShellPath("$MISSING/x", "/home/u", {}), "$MISSING/x");
 	assert.equal(expandShellPath("${V:-def}/x", "/home/u", {}), "${V:-def}/x");
 	assert.equal(expandShellPath("~other/x", "/home/u", {}), "~other/x");
+});
+
+t("clipLine: one line — whitespace collapsed, the cut marked without a newline; a short text passes whole", () => {
+	assert.equal(clipLine("  a   b\n c  ", 20), "a b c");
+	assert.equal(clipLine("ab\nc", 9), "ab c");
+	assert.equal(clipLine("abcdef", 3), "abc…");
+	assert.equal(clipLine("ab😀cd", 3), "ab😀…"); // code points, not UTF-16 units
 });
 
 process.exit(failures === 0 ? 0 : 1);

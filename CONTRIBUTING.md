@@ -34,4 +34,5 @@ in three places.
 - Fail loudly on misuse; fail closed at gate and init.
 - In `src/index.ts`, handler registration order is the short-circuit order — the claim floor registers first.
 - Descriptions are lean API docs; the full reference lives in `docs/api.md`, never in context; workflow mechanics ride runtime refusals and the `[next: …]` hints.
-- One footer status key (`pi-kit`), merged from parts; no widget, no custom header/footer.
+- One footer status key (`pi-kit`), merged from parts; no custom header/footer. The one
+  widget is `/btw`'s answer (`pi-kit-btw`, below the editor) — the status bar stays the only footer.

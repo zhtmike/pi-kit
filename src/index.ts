@@ -16,9 +16,9 @@ import * as path from "node:path";
 import { Type } from "typebox";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { defineTool, isToolCallEventType, type AgentToolResult, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { loadConfig, standingCovers, type PiKitConfig } from "./config.ts";
+import { loadConfig, standingCovers, type BtwConfig, type LoadedConfig, type PiKitConfig, type SessionTitleConfig } from "./config.ts";
 import { classifyCommand } from "./classify.ts";
-import { ALL_ACTIONS, actionOfShape, foldEntry, isApprovalAction, refuseCovered, type ApprovalAction } from "./approvals.ts";
+import { ALL_ACTIONS, actionOfShape, foldGrants, isApprovalAction, refuseCovered, type ApprovalAction } from "./approvals.ts";
 import { commitDisclosure, commitMessage, identityFrom } from "./identity.ts";
 import { findBind, recordBinds, sha256File, spendBind } from "./binds.ts";
 import { ensureClaimAt, selfOf } from "./claimrun.ts";
@@ -40,6 +40,8 @@ import { anchorsOutsideDiff, checkPrBody, parseDiffedFiles, postRequest, settleA
 import { setStatusPart, bindStatusSink } from "./status.ts";
 import { readStamp, stampPath, unlinkIfOurs } from "./stamp.ts";
 import { cleanTitle, firstUserPrompt, resolveTitleModel, titleRequest } from "./title.ts";
+import { BTW_LOADING, BTW_WIDGET_KEY, PROBES, PROBE_MAX_BUFFER, PROBE_NAMES, PROBE_TIMEOUT_MS, answerText, btwFailureLine, btwRequest, btwWidgetLines, createInFlightSlot, createTracker, probeText, sessionSnapshot, type InFlightSlot, type InFlightStatus, type InFlightTracker, type ProbeStep, type StepResult } from "./btw.ts";
+import { classifyTail, continueDecision, danglingCallsLine } from "./tail.ts";
 import { expandShellPath, slugify, UNEXPANDED_RE } from "./util.ts";
 import * as F from "./format.ts";
 
@@ -78,12 +80,13 @@ function fenceOff(pi: ExtensionAPI, msg: string): void {
 }
 
 export default function (pi: ExtensionAPI) {
-	let cfg: PiKitConfig;
+	let loaded: LoadedConfig;
 	try {
-		cfg = loadConfig();
+		loaded = loadConfig();
 	} catch (e) {
 		return fenceOff(pi, (e as Error).message);
 	}
+	const cfg = loaded.config;
 	let currentSid = ""; // for best-effort quit hygiene outside event contexts
 
 	const exec: ExecFn = (cmd, args, opts = {}) => pi.exec(cmd, args, opts);
@@ -136,14 +139,9 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", (event, ctx) => {
 		currentSid = ctx.sessionManager.getSessionId() ?? "";
 		bindStatusSink((line) => ctx.ui.setStatus("pi-kit", line));
-		// In-memory state rebuilds from the file at every session_start; a fork
-		// clears so a later reload does not replay the parent's set.
-		grants = new Set();
-		for (const entry of ctx.sessionManager.getEntries()) {
-			if (entry.type === "custom" && (entry as any).customType === APPROVAL_ENTRY) {
-				grants = foldEntry(grants, ((entry as any).data ?? {}) as any);
-			}
-		}
+		// In-memory state rebuilds from the active branch at every session_start and after /tree;
+		// a fork clears so a later reload does not replay the parent's set.
+		grants = foldGrants(ctx.sessionManager.getBranch(), ctx.sessionManager.getEntries(), APPROVAL_ENTRY);
 		if (event.reason === "fork") {
 			recordEntry({ cleared: true });
 			grants = new Set();
@@ -152,6 +150,11 @@ export default function (pi: ExtensionAPI) {
 		approvalFooter();
 	});
 
+	pi.on("session_tree", (_event, ctx) => {
+		// /tree moves the leaf: grants follow the branch now in force, footer included.
+		grants = foldGrants(ctx.sessionManager.getBranch(), ctx.sessionManager.getEntries(), APPROVAL_ENTRY);
+		approvalFooter();
+	});
 	pi.on("session_shutdown", (event) => {
 		// Only quit unlinks — reload/new/resume/fork keep the tree the returning process occupies.
 		if (event.reason !== "quit") return;
@@ -792,17 +795,150 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 	pi.registerTool(postTool);
+	// --- /btw — the one-shot side question ------------------------------------------------------
+	// The handler returns after the loading line: pi awaits command handlers, and at idle an awaited side call
+	// would hold the owner's next prompt — so the probes and the model call run detached under the slot below.
+
+	let btwModel: Model<Api> | null = null;
+	let btwOffReason: string | null = null;
+	const tracker: InFlightTracker = createTracker();
+	const btwSlot: InFlightSlot = createInFlightSlot();
+
+	pi.on("agent_start", () => tracker.on({ type: "agent_start", at: Date.now() }));
+	pi.on("tool_execution_start", (e) => tracker.on({ type: "tool_execution_start", at: Date.now(), toolCallId: e.toolCallId, toolName: e.toolName, args: e.args }));
+	pi.on("tool_execution_end", (e) => tracker.on({ type: "tool_execution_end", toolCallId: e.toolCallId }));
+	pi.on("agent_settled", () => tracker.on({ type: "agent_settled" }));
+	pi.on("session_shutdown", () => btwSlot.release());
+
+	/** Every step under the slot's signal — a newer /btw or a shutdown stops the probes too. */
+	async function runSteps(steps: readonly ProbeStep[], cwd: string, signal: AbortSignal): Promise<StepResult[]> {
+		return Promise.all(
+			steps.map(async (s): Promise<StepResult> => {
+				const r = await pi.exec(s.argv[0]!, s.argv.slice(1), { cwd, timeout: PROBE_TIMEOUT_MS, maxBuffer: PROBE_MAX_BUFFER, signal });
+				return { argv: s.argv, stdout: r.stdout, stderr: r.stderr, code: r.code, killed: r.killed, truncated: r.truncated };
+			}),
+		);
+	}
+
+	type BtwOutcome = { ok: true; text: string } | { ok: false; kind: "deadline" | "error" | "empty"; detail: string };
+
+	/**
+	 * The side call: probes first, in parallel, then one model request under the slot's signal. Takes no
+	 * context — everything session-bound is read at dispatch, since a /resume in the probe window would
+	 * leave a context read after the await throwing on a stale session.
+	 */
+	async function askBtw(
+		question: string,
+		snapshot: string,
+		status: InFlightStatus,
+		model: Model<Api>,
+		registry: ExtensionContext["modelRegistry"],
+		cwd: string,
+		signal: AbortSignal,
+	): Promise<BtwOutcome> {
+		const probes = await Promise.all(PROBE_NAMES.map(async (name): Promise<readonly [string, string]> => [name, probeText(name, await runSteps(PROBES[name], cwd, signal))]));
+		const req = btwRequest(question, snapshot, status, probes);
+		let result;
+		try {
+			result = await registry.streamSimple(model, req, { signal, reasoning: "low", maxTokens: req.maxTokens, cacheRetention: "none" }).result();
+		} catch (e) {
+			return { ok: false, kind: signal.aborted ? "deadline" : "error", detail: (e as Error).message };
+		}
+		if (result.stopReason === "aborted") return { ok: false, kind: "deadline", detail: "" };
+		if (result.stopReason === "error") return { ok: false, kind: "error", detail: result.errorMessage ?? "" };
+		const text = answerText(result.content);
+		return text === "" ? { ok: false, kind: "empty", detail: "" } : { ok: true, text };
+	}
+
+	pi.registerCommand("btw", {
+		description: "Ask one side question out of band — answered once below the editor from a session snapshot, the live status, and GPU/CPU probes; never enters the session",
+		handler: async (args, ctx) => {
+			if (!ctx.hasUI) return;
+			if (args.trim() === "") {
+				btwSlot.release(); // the dismissal is a cancel: a late answer must not re-set the widget
+				ctx.ui.setWidget(BTW_WIDGET_KEY, undefined);
+				ctx.ui.notify("usage: /btw <question> — one question, answered once below the editor; a bare /btw clears the widget and cancels a pending one", "info");
+				return;
+			}
+			if (btwModel === null || cfg.btw === null) {
+				if (btwOffReason === null) throw new Error("/btw is off with no reason recorded — loadConfig warns for an off section and the resolver records its own; environment defect, report it");
+				ctx.ui.notify(F.sectionOffNotice("btw", btwOffReason), "warning");
+				return;
+			}
+			// Everything session-bound is read here, before the first await (see askBtw).
+			const question = args.trim();
+			const snapshot = sessionSnapshot(ctx.sessionManager.getBranch());
+			const status = tracker.status(Date.now());
+			const { registry, cwd, ui } = { registry: ctx.modelRegistry, cwd: ctx.cwd, ui: ctx.ui };
+			const timeoutMs = cfg.btw.timeoutMs;
+			const { controller, isCurrent } = btwSlot.take();
+			const show = (body: string): void => {
+				if (!isCurrent()) return;
+				try {
+					ui.setWidget(BTW_WIDGET_KEY, btwWidgetLines(question, body), { placement: "belowEditor" });
+				} catch {
+					/* a throw inside a detached chain is an unhandled rejection — the one thing this catch is for */
+				}
+			};
+			show(BTW_LOADING);
+			const timer = setTimeout(() => controller.abort(), timeoutMs);
+			timer.unref();
+			const done = (body: string): void => {
+				clearTimeout(timer);
+				show(body);
+			};
+			void askBtw(question, snapshot, status, btwModel, registry, cwd, controller.signal).then(
+				(r) => done(r.ok ? r.text : btwFailureLine(r.kind, r.detail, timeoutMs)),
+				(e: unknown) => done(btwFailureLine("error", (e as Error).message, timeoutMs)),
+			);
+		},
+	});
+
+	// --- /continue — resume an interrupted run ---------------------------------------------------
+	// The tail says how the branch ends; the one turn starter pi has from idle is a custom message, sent hidden
+	// (display: false) — the transcript records pi-kit's note, never a user's words, and the cached prefix survives.
+
+	const CONTINUE_ENTRY = "pi-kit-continue";
+
+	pi.registerCommand("continue", {
+		description: "Resume the run an interrupted session ended with — a reply that never came, a truncated reply, or tool calls that produced no result (confirmed first); never a user message",
+		handler: async (_args, ctx) => {
+			if (!ctx.hasUI) return;
+			const decision = continueDecision(classifyTail(ctx.sessionManager.getBranch()), { idle: ctx.isIdle(), pending: ctx.hasPendingMessages() });
+			if (decision.action === "noop") {
+				ctx.ui.notify(decision.notice, "info");
+				return;
+			}
+			if (ctx.model === undefined) {
+				ctx.ui.notify("/continue: no model selected — /model first", "error");
+				return;
+			}
+			if (!ctx.modelRegistry.hasConfiguredAuth(ctx.model)) {
+				ctx.ui.notify(`/continue: no configured auth for ${ctx.model.provider}/${ctx.model.id} — /login, then /reload`, "error");
+				return;
+			}
+			if (decision.action === "confirm") {
+				// pi tells the model the unanswered calls produced no result; it may run them again — so the user sees them first.
+				const yes = await ctx.ui.confirm(F.continueConfirmTitle(), F.continueConfirmBody(danglingCallsLine(decision.calls)));
+				if (!yes) {
+					ctx.ui.notify("not continued — refused in dialog", "info");
+					return;
+				}
+			}
+			pi.sendMessage({ customType: CONTINUE_ENTRY, content: decision.note, display: false }, { triggerTurn: true });
+			ctx.ui.notify(decision.notice, "info");
+		},
+	});
+
 	// --- session titles --------------------------------------------------------------------
-	// One background model call per interactive session names it from its first
-	// user prompt, so /resume lists a title instead of a pasted paragraph. The
-	// model is the configured one (sessionTitle.model, required at load); the call
-	// is fired, never awaited by the run; it runs once per session id per process
-	// and never overwrites a name — checked at trigger and again at set time, a
-	// name set by hand while the call is in flight aborts it.
+	// One background call per interactive session names it from its first user prompt, with the configured model or none
+	// (resolved at session start — a bad pin turns the titler off); a name set by hand wins, checked at trigger and at set time.
 
 	/** The one in-flight call — `session_shutdown` and a hand-set name abort through its controller. */
 	let inflight: { sid: string; controller: AbortController } | null = null;
 	const attempted = new Set<string>();
+	let titler: SessionTitleConfig | null = cfg.sessionTitle;
+	let titleModel: Model<Api> | null = null;
 
 	const notify = (ctx: ExtensionContext, reason: string): void => {
 		try {
@@ -812,8 +948,34 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
-	/** The background call: resolve the model, ask, sanitize, set — every failure is one warning naming the fix. */
-	async function title(sid: string, prompt: string, controller: AbortController, ctx: ExtensionContext): Promise<void> {
+	pi.on("session_start", (_event, ctx) => {
+		// A soft section's config error is a startup warning, never a fence — the gates read none of these sections.
+		if (ctx.hasUI) for (const w of loaded.warnings) ctx.ui.notify(F.sectionOffNotice(w.section, w.message), "warning");
+		const resolve = (section: "sessionTitle" | "btw", pin: { model: string }) =>
+			resolveTitleModel<Model<Api>>(section, pin, (m) => ctx.modelRegistry.hasConfiguredAuth(m), (p, id) => ctx.modelRegistry.find(p, id));
+		titleModel = null;
+		if (titler !== null) {
+			const pick = resolve("sessionTitle", titler);
+			if (pick.ok) titleModel = pick.model;
+			else {
+				titler = null;
+				if (ctx.hasUI) ctx.ui.notify(F.sectionOffNotice("sessionTitle", pick.reason), "warning");
+			}
+		}
+		btwModel = null;
+		btwOffReason = loaded.warnings.find((w) => w.section === "btw")?.message ?? null;
+		if (cfg.btw !== null) {
+			const pick = resolve("btw", cfg.btw);
+			if (pick.ok) btwModel = pick.model;
+			else {
+				btwOffReason = pick.reason;
+				if (ctx.hasUI) ctx.ui.notify(F.sectionOffNotice("btw", pick.reason), "warning");
+			}
+		}
+	});
+
+	/** The background call: ask, sanitize, set — every failure is one warning naming the fix. */
+	async function title(sid: string, prompt: string, controller: AbortController, ctx: ExtensionContext, section: SessionTitleConfig, model: Model<Api>): Promise<void> {
 		// Claims the call's result slot: false once it stopped being the in-flight call of the current session
 		// (shutdown or a hand-set name cleared the handle) — then its outcome is nobody's to report.
 		const settle = (): boolean => {
@@ -822,18 +984,13 @@ export default function (pi: ExtensionAPI) {
 			return true;
 		};
 
-		const pick = resolveTitleModel<Model<Api>>(cfg.sessionTitle, (m) => ctx.modelRegistry.hasConfiguredAuth(m), (p, id) => ctx.modelRegistry.find(p, id));
-		if (!pick.ok) {
-			if (settle()) notify(ctx, pick.reason);
-			return;
-		}
-		const name = `${pick.model.provider}/${pick.model.id}`;
-		const req = titleRequest(cfg.sessionTitle, prompt);
-		const timer = setTimeout(() => controller.abort(), cfg.sessionTitle.timeoutMs);
+		const name = `${model.provider}/${model.id}`;
+		const req = titleRequest(section, prompt);
+		const timer = setTimeout(() => controller.abort(), section.timeoutMs);
 		timer.unref();
 		let result;
 		try {
-			result = await ctx.modelRegistry.streamSimple(pick.model, req, { signal: controller.signal, reasoning: "minimal", maxTokens: req.maxTokens, cacheRetention: "none" }).result();
+			result = await ctx.modelRegistry.streamSimple(model, req, { signal: controller.signal, reasoning: "minimal", maxTokens: req.maxTokens, cacheRetention: "none" }).result();
 		} catch (e) {
 			clearTimeout(timer);
 			if (settle()) notify(ctx, `the title model (${name}) threw — ${(e as Error).message}`);
@@ -843,7 +1000,7 @@ export default function (pi: ExtensionAPI) {
 		if (!settle()) return;
 		// Live and aborted can only be the deadline: every other abort cleared the handle first.
 		if (result.stopReason === "aborted") {
-			notify(ctx, `the title model (${name}) did not answer within ${cfg.sessionTitle.timeoutMs} ms — raise sessionTitle.timeoutMs or pin a faster model`);
+			notify(ctx, `the title model (${name}) did not answer within ${section.timeoutMs} ms — raise sessionTitle.timeoutMs or pin a faster model`);
 			return;
 		}
 		if (result.stopReason === "error") {
@@ -854,7 +1011,7 @@ export default function (pi: ExtensionAPI) {
 			.filter((c): c is { type: "text"; text: string } => c.type === "text")
 			.map((c) => c.text)
 			.join("\n");
-		const title = cleanTitle(text, cfg.sessionTitle.maxLength);
+		const title = cleanTitle(text, section.maxLength);
 		if (title === undefined) {
 			notify(ctx, `the title model (${name}) returned no usable title`);
 			return;
@@ -884,7 +1041,7 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.on("before_agent_start", (event, ctx) => {
 		// Interactive sessions only (TUI and RPC) — print/JSON runs have nothing to browse back to.
-		if (event.messageType !== "user" || !ctx.hasUI) return;
+		if (event.messageType !== "user" || !ctx.hasUI || titler === null || titleModel === null) return;
 		const sid = ctx.sessionManager.getSessionId() ?? "";
 		if (sid === "" || attempted.has(sid) || pi.getSessionName() !== undefined) return;
 		// The prompt starting the run is persisted after this event — a fresh session has no user
@@ -894,6 +1051,6 @@ export default function (pi: ExtensionAPI) {
 		attempted.add(sid);
 		const controller = new AbortController();
 		inflight = { sid, controller };
-		void title(sid, prompt, controller, ctx);
+		void title(sid, prompt, controller, ctx, titler, titleModel);
 	});
 }

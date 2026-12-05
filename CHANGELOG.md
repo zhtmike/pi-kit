@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.11.0 — 2026-12-05
+
+The titler's config is soft, `/btw` answers side questions out of band,
+grants replay along the active branch, and `/continue` resumes an interrupted
+session; the gates stay hard.
+
+- **Titler config failures no longer fence.** A missing, malformed, or
+  invalid `sessionTitle` section — no model included — aborted pi at load
+  like a bad gate key. The gates never read the section, so it now turns the
+  titler off with one warning at start naming the file, the key, and the
+  fix; a pin that is unknown or unauthenticated gets the same warning at
+  start (naming `/login`, then `/reload`) instead of one at the first prompt.
+  The last layer carrying the section decides it — a valid later section
+  repairs an earlier broken one. Unknown keys and bad gate values keep the
+  fence and the abort.
+- **Session grants replay along the active branch.** The replay folded
+  `getEntries()` — every branch of the session file — and never re-ran after
+  `/tree`, so a grant made on an abandoned branch covered the active one and
+  the footer kept the pre-navigation set. It now folds `getBranch()` at every
+  session start and after every `/tree` navigation, under validation (a
+  legacy entry with `granted: "push"` or an unknown action name folds
+  nothing), and a quit ends grants in time: a `cleared` entry anywhere after
+  a grant in file order ends it, so navigating to before a past quit's
+  clear restores nothing — `destructive` included.
+- **`/btw`: one side question, answered out of band.** `/btw <question>`
+  asks one question and shows the answer once below the editor — from a
+  snapshot of the active branch's last dozen entries, the live run status
+  (how long, which tool call is active), and two read-only probes (`gpu`,
+  `cpu`) run from a closed argv table with no shell — and never enters the
+  session: no entry, no message, and the main prompt cache intact (a later
+  main turn read its cached prefix in the live run). The handler returns
+  after the loading line, so an idle prompt is never held; a newer `/btw`
+  aborts the older call. `btw` is a soft section like `sessionTitle`:
+  `model` has no default — a missing or unresolvable pin turns `/btw` off
+  with one warning at start.
+- **`/continue`: resume the run a break interrupted.** A TUI lost mid-run or
+  a killed process left the session on a tail — a reply that never came,
+  tool calls whose results were lost, an aborted turn — with no way forward
+  but a fresh prompt typed by hand. `/continue` classifies how the active
+  branch ends and resumes it with one hidden custom message (`pi-kit-continue`,
+  never rendered, never a user's words), confirming first when tool calls
+  were interrupted — the model is told they produced no result and may run
+  them again, so the user sees them. pi never re-executes a restored call and
+  drops an aborted turn from the context; `/continue` leans on both and
+  writes nothing. A completed turn, an empty session, a running or queued
+  one is a noop with a notice.
+
 ## 0.10.0 — 2026-12-03
 
 The pi floor is 1.7.0, and the approval dialogs say what they are.
