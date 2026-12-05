@@ -327,3 +327,14 @@ export function sectionOffNotice(section: SoftSection, message: string): string 
 	const label: Record<SoftSection, string> = { sessionTitle: "session titler", btw: "/btw" };
 	return `pi-kit: ${label[section]} off — ${message}`;
 }
+
+// --- /continue ---------------------------------------------------------------------------------
+
+/** The confirm before resuming a dangling tail — the interrupted calls are listed because the model may run them again. */
+export function continueConfirmTitle(): string {
+	return "pi-kit: resume the interrupted run?";
+}
+
+export function continueConfirmBody(calls: string): string {
+	return ["The last run stopped with these tool calls unanswered — interrupted mid-run, or cut at the output limit before they ran — so no result exists for them:", calls, "", "Continuing tells the model they produced no result — it may run them again."].join("\n");
+}

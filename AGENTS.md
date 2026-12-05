@@ -7,7 +7,8 @@ Guidance for AI agents working in this repository.
 `pi-kit` is a personal [pi](https://pi.dev) extensions package (pi ≥ 1.7.0) —
 hard-boundary tools for the owner's machines: a checkout claim (one live
 session per git work tree), a git/gh approval floor, review-surface
-scaffolds, an automatic session titler, and the `/btw` side question. It is git-installed
+scaffolds, an automatic session titler, the `/btw` side question, and
+`/continue` for a session resumed after a break. It is git-installed
 (`pi install git:github.com/zhtmike/pi-kit`), never published to npm. Read
 [docs/api.md](docs/api.md) first — it is the user-facing contract; tool
 schemas are the model-facing half of the same contract. When code and docs
@@ -18,8 +19,8 @@ portability, no publish.
 
 Surface discipline: the settled tools are the whole surface — `checkout`,
 `approve`, `commit`, `bind`, `draft`, `post`; the titler adds no tool, and the
-one user-invoked command is `/btw`; no new command, option, state, or action
-without a payer against docs/api.md. Tool
+user-invoked commands are `/btw` and `/continue`; no new command, option,
+state, or action without a payer against docs/api.md. Tool
 descriptions stay lean (purpose, workflow skeleton, semantics the parameter
 names don't carry, warnings code cannot enforce) — schema text rides every
 request, so a description that grows past that core is a defect; workflow
@@ -28,9 +29,10 @@ The full reference never enters context.
 
 ## Layout
 
-- `src/index.ts` — the ONE manifest entry and all glue: config fence, the claim floor (registered first — its block short-circuits before any ask dialog), the git/gh bash floor, the six tools, dialogs, quit hygiene, the footer sink, the session titler (one background model call per interactive session, never over a hand-set name), the `/btw` command (a detached side call under its own in-flight slot, answered in a widget)
+- `src/index.ts` — the ONE manifest entry and all glue: config fence, the claim floor (registered first — its block short-circuits before any ask dialog), the git/gh bash floor, the six tools, dialogs, quit hygiene, the footer sink, the session titler (one background model call per interactive session, never over a hand-set name), the `/btw` command (a detached side call under its own in-flight slot, answered in a widget), the `/continue` command (one hidden custom message starts the resumed turn)
 - `src/title.ts` — the titler's pure core: first-prompt selection, request, model resolution (one resolver for every pinned-model section), title sanitizer
 - `src/btw.ts` — `/btw`'s pure core: the branch snapshot, the in-flight tracker, the closed probe table, the request, the widget-line shapers, the in-flight slot
+- `src/tail.ts` — `/continue`'s pure core: the tail classifier (answered, truncated, awaiting a reply, dangling calls, interrupted) and the continue/confirm/noop decision
 - `src/classify.ts` — the tier table (pure)
 - `src/claim.ts` / `src/claimrun.ts` / `src/stamp.ts` — claim rows, runner, stamp/lock IO
 - `src/approvals.ts` — the gate-action vocabulary, shape→action map, session-approval record/replay core: `foldGrants` replays the active branch under validation, a quit ending grants in time (pure; recognition is the agent's judgment via `approve`)
@@ -58,7 +60,7 @@ The full reference never enters context.
 
 ## Testing
 
-`npm test` (thirteen plain-node suites on the pure cores) and the typecheck gates
+`npm test` (fourteen plain-node suites on the pure cores) and the typecheck gates
 in CI (floor 1.7.0, canary latest). UI/event wiring is proven by live runs —
 the proving scenarios live in the repo's design history; when you exercise
 one, record what ran in the PR description.

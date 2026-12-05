@@ -2,8 +2,9 @@
 
 ## 0.11.0 — 2026-12-05
 
-The titler's config is soft, `/btw` answers side questions out of band, and
-grants replay along the active branch; the gates stay hard.
+The titler's config is soft, `/btw` answers side questions out of band,
+grants replay along the active branch, and `/continue` resumes an interrupted
+session; the gates stay hard.
 
 - **Titler config failures no longer fence.** A missing, malformed, or
   invalid `sessionTitle` section — no model included — aborted pi at load
@@ -34,6 +35,17 @@ grants replay along the active branch; the gates stay hard.
   aborts the older call. `btw` is a soft section like `sessionTitle`:
   `model` has no default — a missing or unresolvable pin turns `/btw` off
   with one warning at start.
+- **`/continue`: resume the run a break interrupted.** A TUI lost mid-run or
+  a killed process left the session on a tail — a reply that never came,
+  tool calls whose results were lost, an aborted turn — with no way forward
+  but a fresh prompt typed by hand. `/continue` classifies how the active
+  branch ends and resumes it with one hidden custom message (`pi-kit-continue`,
+  never rendered, never a user's words), confirming first when tool calls
+  were interrupted — the model is told they produced no result and may run
+  them again, so the user sees them. pi never re-executes a restored call and
+  drops an aborted turn from the context; `/continue` leans on both and
+  writes nothing. A completed turn, an empty session, a running or queued
+  one is a noop with a notice.
 
 ## 0.10.0 — 2026-12-03
 

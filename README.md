@@ -61,6 +61,14 @@ the main prompt cache survives. `btw.model` names the side model with no
 default; a missing or unresolvable pin turns `/btw` off with one warning
 at start.
 
+## `/continue`
+
+After a break mid-run — the TUI lost, the process killed — `/resume` the
+session and `/continue`: it resumes the interrupted turn with one hidden
+pi-kit message (never a synthetic user prompt), confirms first when tool
+calls were interrupted with their results lost, and does nothing — with a
+notice — when the last turn completed or a run is still going.
+
 ## Configuration
 
 pi's overlay convention — defaults, then `~/.pi/agent/pi-kit.json`, then

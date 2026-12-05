@@ -6,7 +6,7 @@
  * structural slices the host types satisfy.
  */
 
-import { clip, clipLine, textOf } from "./util.ts";
+import { clip, clipLine, summarizeArgs, textOf } from "./util.ts";
 
 // --- the snapshot of the active branch ----------------------------------------------------------
 
@@ -29,18 +29,6 @@ export interface SnapshotEntry {
 
 export const BTW_CONTEXT_CHARS = 6000;
 const SNAPSHOT_ENTRIES = 12;
-const ARG_CHARS = 120;
-
-/** One tool call's argument, one line — the command for bash, the path for the file tools, JSON otherwise. */
-export function summarizeArgs(toolName: string, args: unknown): string {
-	if (args === null || typeof args !== "object") return clipLine(String(args), ARG_CHARS);
-	const a = args as Record<string, unknown>;
-	if (toolName === "bash" && typeof a.command === "string") return clipLine(a.command, ARG_CHARS);
-	const p = a.path ?? a.file_path;
-	if (typeof p === "string") return clipLine(p, ARG_CHARS);
-	return clipLine(JSON.stringify(a), ARG_CHARS);
-}
-
 /** The entry as one snapshot line; undefined for entries that carry nothing the model should see. */
 function snapshotLine(e: SnapshotEntry): string | undefined {
 	if (e.type === "custom_message") return `custom(${e.customType ?? "?"}): ${clipLine(textOf(e.content), 160)}`;
@@ -48,7 +36,7 @@ function snapshotLine(e: SnapshotEntry): string | undefined {
 	const m = e.message;
 	if (m.role === "bashExecution") {
 		if (m.excludeFromContext === true) return undefined;
-		return `bash: ${clipLine(m.command ?? "", ARG_CHARS)} → exit ${m.exitCode ?? "?"}`;
+		return `bash: ${clipLine(m.command ?? "", 120)} → exit ${m.exitCode ?? "?"}`;
 	}
 	if (m.role === "toolResult") return `toolResult(${m.toolName ?? "?"}): ${m.isError === true ? "error" : "ok"} ${clipLine(textOf(m.content), 160)}`;
 	if (m.role === "assistant") {

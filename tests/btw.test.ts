@@ -15,10 +15,10 @@ import {
 	probeText,
 	sessionSnapshot,
 	statusLine,
-	summarizeArgs,
 	type SnapshotEntry,
 	type StepResult,
 } from "../src/btw.ts";
+import { summarizeArgs } from "../src/util.ts";
 
 let failures = 0;
 const t = (name: string, fn: () => void) => {

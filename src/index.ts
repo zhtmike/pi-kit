@@ -41,6 +41,7 @@ import { setStatusPart, bindStatusSink } from "./status.ts";
 import { readStamp, stampPath, unlinkIfOurs } from "./stamp.ts";
 import { cleanTitle, firstUserPrompt, resolveTitleModel, titleRequest } from "./title.ts";
 import { BTW_LOADING, BTW_WIDGET_KEY, PROBES, PROBE_MAX_BUFFER, PROBE_NAMES, PROBE_TIMEOUT_MS, answerText, btwFailureLine, btwRequest, btwWidgetLines, createInFlightSlot, createTracker, probeText, sessionSnapshot, type InFlightSlot, type InFlightStatus, type InFlightTracker, type ProbeStep, type StepResult } from "./btw.ts";
+import { classifyTail, continueDecision, danglingCallsLine } from "./tail.ts";
 import { expandShellPath, slugify, UNEXPANDED_RE } from "./util.ts";
 import * as F from "./format.ts";
 
@@ -890,6 +891,42 @@ export default function (pi: ExtensionAPI) {
 				(r) => done(r.ok ? r.text : btwFailureLine(r.kind, r.detail, timeoutMs)),
 				(e: unknown) => done(btwFailureLine("error", (e as Error).message, timeoutMs)),
 			);
+		},
+	});
+
+	// --- /continue — resume an interrupted run ---------------------------------------------------
+	// The tail says how the branch ends; the one turn starter pi has from idle is a custom message, sent hidden
+	// (display: false) — the transcript records pi-kit's note, never a user's words, and the cached prefix survives.
+
+	const CONTINUE_ENTRY = "pi-kit-continue";
+
+	pi.registerCommand("continue", {
+		description: "Resume the run an interrupted session ended with — a reply that never came, a truncated reply, or tool calls that produced no result (confirmed first); never a user message",
+		handler: async (_args, ctx) => {
+			if (!ctx.hasUI) return;
+			const decision = continueDecision(classifyTail(ctx.sessionManager.getBranch()), { idle: ctx.isIdle(), pending: ctx.hasPendingMessages() });
+			if (decision.action === "noop") {
+				ctx.ui.notify(decision.notice, "info");
+				return;
+			}
+			if (ctx.model === undefined) {
+				ctx.ui.notify("/continue: no model selected — /model first", "error");
+				return;
+			}
+			if (!ctx.modelRegistry.hasConfiguredAuth(ctx.model)) {
+				ctx.ui.notify(`/continue: no configured auth for ${ctx.model.provider}/${ctx.model.id} — /login, then /reload`, "error");
+				return;
+			}
+			if (decision.action === "confirm") {
+				// pi tells the model the unanswered calls produced no result; it may run them again — so the user sees them first.
+				const yes = await ctx.ui.confirm(F.continueConfirmTitle(), F.continueConfirmBody(danglingCallsLine(decision.calls)));
+				if (!yes) {
+					ctx.ui.notify("not continued — refused in dialog", "info");
+					return;
+				}
+			}
+			pi.sendMessage({ customType: CONTINUE_ENTRY, content: decision.note, display: false }, { triggerTurn: true });
+			ctx.ui.notify(decision.notice, "info");
 		},
 	});
 

@@ -2,7 +2,7 @@
 
 Personal hard-boundary tools for the [pi](https://pi.dev) coding agent. One
 extension entry (`src/index.ts`): six single-word tools, two floors, the
-session titler, and the `/btw` side question. Git-installed:
+session titler, the `/btw` side question, and `/continue`. Git-installed:
 
 ```
 pi install git:github.com/zhtmike/pi-kit
@@ -471,6 +471,40 @@ cancels a pending call, and prints the usage.
   session start with the titler's resolver; a pin that is unknown or
   unauthenticated turns `/btw` off with the startup warning naming the fix
   (`pi --list-models`; `/login`, then `/reload`).
+
+## `/continue`
+
+A user-invoked command for the session resumed after a break: `/continue`
+resumes the run the break interrupted — the TUI lost mid-run, a process
+killed, a reply that never came — without a synthetic user message. It reads
+how the active branch ends (walking back over labels, model changes,
+compaction and branch summaries, and over `!!` commands) and decides:
+
+| the branch ends with | what `/continue` does |
+|---|---|
+| nothing yet; an assistant reply that completed | noop — a notice says why |
+| a user message, a custom message, a `!` command, or tool results answering every call of their assistant message | continue — the turn never got its reply |
+| a `length` reply with no tool calls | continue — the reply was cut at the output limit |
+| an assistant turn `aborted` or `error` (pi writes this after an Esc during tools: the calls' "Operation aborted" results, then an empty aborted turn) | continue — a notice says pi leaves that turn out of the model's context and resumes from the last valid state |
+| tool calls with no result — an assistant whose calls never got results (interrupted on a `toolUse` stop, or cut at the output limit before they ran; pi never rewrites a stop reason), or a leaf result leaving a sibling call unanswered | confirm first: the dialog lists the unanswered calls, because the model is told they produced no result and may run them again |
+| a run in progress, or messages queued | noop — a notice says so |
+
+- **The turn** — pi has no zero-message continuation from idle; the one
+  starter is a custom message, so `/continue` sends one: `customType`
+  `pi-kit-continue`, `display: false`, `triggerTurn: true`. It is pi-kit's
+  note naming what happened (never a user's words), hidden in the TUI,
+  attributed in the transcript, appended after the cached prefix — the main
+  prompt cache survives. The titler ignores custom-started runs; the gates
+  and the floors see the new run as any other.
+- **Never re-executed** — pi never re-runs a tool call from a restored
+  message: at request time it drops an aborted or errored assistant turn
+  from the context and gives unanswered calls a synthetic "No result
+  provided" error result, so the model decides what to do; the dangling
+  note tells it to check the current state before repeating a side effect.
+  No synthetic result is written to the session file.
+- **Preconditions** — a model must be selected and authenticated (the
+  refusal names `/model`, or `/login` then `/reload`); the command is
+  interactive only (`ctx.hasUI`).
 
 ## Result hints
 
