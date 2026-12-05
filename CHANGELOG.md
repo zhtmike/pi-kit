@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.11.1 — 2026-12-05
+
+The `/btw` answer no longer outstays its welcome.
+
+- **The `/btw` widget clears with the next prompt, and says how.** The
+  answer stayed until the next `/btw` or a bare one, and nothing on the
+  widget said so — the dismissal hint lived only in the usage notice that
+  appears after a bare `/btw`. The header now carries `bare /btw clears`,
+  and the next prompt that starts a run clears the widget: the aside is
+  stale once the owner has moved on. A `/btw` still in flight when the
+  prompt submits is not cancelled — its answer lands and then follows the
+  same rule — and `agent_settled` stays deliberately unused, since it can
+  fire before the answer is read or while the call is in flight.
+
 ## 0.11.0 — 2026-12-05
 
 The titler's config is soft, `/btw` answers side questions out of band,

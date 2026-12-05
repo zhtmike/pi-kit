@@ -187,12 +187,12 @@ t("answerText: the text blocks joined and trimmed; nothing else counts", () => {
 
 // --- the widget ------------------------------------------------------------------------------------
 
-t("btwWidgetLines: two elements — the header naming the question, the body capped with a marker", () => {
-	assert.deepEqual(btwWidgetLines("how is\nthe   progress?", "asking …"), ["pi-kit /btw how is the progress? →", "asking …"]);
+t("btwWidgetLines: two elements — the header naming the question with the dismissal hint, the body capped with a marker", () => {
+	assert.deepEqual(btwWidgetLines("how is\nthe   progress?", "asking …"), ["pi-kit /btw how is the progress? → (bare /btw clears)", "asking …"]);
 	const [head, body] = btwWidgetLines("q".repeat(200), "a".repeat(BTW_MAX_CHARS + 50));
-	assert.equal(head, `pi-kit /btw ${"q".repeat(80)}… →`);
+	assert.equal(head, `pi-kit /btw ${"q".repeat(80)}… → (bare /btw clears)`);
 	assert.ok(body!.startsWith("a".repeat(BTW_MAX_CHARS)) && body!.endsWith("\n…[truncated]"));
-	assert.deepEqual(btwWidgetLines("", "idle"), ["pi-kit /btw →", "idle"]);
+	assert.deepEqual(btwWidgetLines("", "idle"), ["pi-kit /btw → (bare /btw clears)", "idle"]);
 });
 
 t("btwFailureLine: a deadline names the key to raise, an error carries the message, an empty reply says so", () => {

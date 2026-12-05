@@ -808,6 +808,11 @@ export default function (pi: ExtensionAPI) {
 	pi.on("tool_execution_start", (e) => tracker.on({ type: "tool_execution_start", at: Date.now(), toolCallId: e.toolCallId, toolName: e.toolName, args: e.args }));
 	pi.on("tool_execution_end", (e) => tracker.on({ type: "tool_execution_end", toolCallId: e.toolCallId }));
 	pi.on("agent_settled", () => tracker.on({ type: "agent_settled" }));
+	pi.on("before_agent_start", (event, ctx) => {
+		// The aside is stale once the owner moves on — the next prompt clears it. A /btw still in flight is not
+		// cancelled: its answer lands and then follows the same rule. Never at agent_settled, which can fire before the answer is read.
+		if (event.messageType === "user" && ctx.hasUI) ctx.ui.setWidget(BTW_WIDGET_KEY, undefined);
+	});
 	pi.on("session_shutdown", () => btwSlot.release());
 
 	/** Every step under the slot's signal — a newer /btw or a shutdown stops the probes too. */
