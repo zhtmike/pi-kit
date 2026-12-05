@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.11.2 — 2026-12-05
+
+The approval dialogs fit the terminal.
+
+- **Every approval dialog is capped at twelve rows.** The commit dialog
+  put the whole staged stat and the full message above its choices, and a
+  sixteen-file commit with a two-paragraph message ran past the terminal,
+  pushing the options off-screen — the owner could not find the accept
+  button. pi renders a dialog's text unbounded and its option list last.
+  Every dialog now composes within one row budget sized for a 24-row
+  terminal: the commit dialog keeps the subject and a note on where the
+  body lives and caps the stat, the gated-command dialog caps the
+  classifier's reason, `/continue`'s confirm caps the list of interrupted
+  calls, and a cut always names how many lines were left out.
+
 ## 0.11.1 — 2026-12-05
 
 The `/btw` answer no longer outstays its welcome.

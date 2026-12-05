@@ -194,8 +194,12 @@ quit, survive compaction (session entries), replay along the active branch
 on the footer as action names (`approved: commit, push`; the quoted source
 lives in the session entry — the audit trail, not the footer). Dialog
 "for-this-session" clicks use
-the same record. To a terminal that supports program status (OSC 7501), every
-approval dialog reports a permission request, not a question. A named `commit` or `push` covers every later matching op
+the same record. Every approval dialog fits a 24-row terminal: its body
+is capped at twelve rows, a named tail saying how much was left out — the
+commit dialog shows the subject and the staged stat, the message body
+being the landed commit's to read. To a terminal that supports program
+status (OSC 7501), every approval dialog reports a permission request,
+not a question. A named `commit` or `push` covers every later matching op
 until quit — new files, public signatures, new dependencies, >50 lines
 included. `push` stays
 owner-checked except under the coarse grant; refuse-tier shapes are covered only by a session `destructive` grant (the all-gates override — standing allows never reach it), and a covered gh post waives its `--body-file` bind the same way a pre-approved commit waives its bind.

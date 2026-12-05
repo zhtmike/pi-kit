@@ -32,6 +32,11 @@ import {
 	sessionTitleFailedNotice,
 	uncoveredReason,
 	worktreeNextHint,
+	DIALOG_MAX_ROWS,
+	askDialogBody,
+	commitDialogBody,
+	continueConfirmBody,
+	fitLines,
 } from "../src/format.ts";
 
 let failures = 0;
@@ -200,6 +205,38 @@ t("the titler's failure notice carries the reason whole — the reason names the
 
 t("a soft section turned off by its config names the section, then carries the diagnostic whole", () => {
 	assert.equal(sectionOffNotice("sessionTitle", "config key 'sessionTitle.model' is not set in a or b — the session titler is off"), "pi-kit: session titler off — config key 'sessionTitle.model' is not set in a or b — the session titler is off");
+});
+
+t("fitLines: a short list passes whole; a long one keeps its head and names the cut", () => {
+	assert.deepEqual(fitLines(["a", "b"], 12), ["a", "b"]);
+	assert.deepEqual(fitLines(["a", "b", "c", "d"], 3), ["a", "b", "… (+2 more lines)"]);
+	assert.deepEqual(fitLines(["a"], 0), ["… (+1 more lines)"]);
+});
+
+t("every approval dialog fits the row budget — the gated command, the commit, post, and /continue's confirm", () => {
+	const stat16 = `${Array.from({ length: 15 }, (_, i) => `src/file${i}.ts | 10 +`).join("\n")}\n 16 files changed, 160 insertions(+)`;
+	const commit = commitDialogBody(stat16, "[core] feat: the subject", 38).split("\n");
+	assert.ok(commit.length <= DIALOG_MAX_ROWS, `${commit.length} rows`);
+	assert.equal(commit[0], "pi-kit: commit the staged diff?");
+	assert.equal(commit[1], "[core] feat: the subject");
+	assert.equal(commit[2], "(37 more message lines — in the landed commit)");
+	assert.match(commit.at(-1)!, /^… \(\+\d+ more lines\)$/);
+	const small = commitDialogBody(" a.ts | 1 +\n b.ts | 1 -\n 2 files changed, 2 insertions(+), 1 deletion(-)", "[core] fix: small", 1).split("\n");
+	assert.deepEqual(small, ["pi-kit: commit the staged diff?", "[core] fix: small", "", " a.ts | 1 +", " b.ts | 1 -", " 2 files changed, 2 insertions(+), 1 deletion(-)"]);
+	assert.equal(commitDialogBody("", "a subject\nthat wraps", 1).split("\n")[1], "a subject that wraps"); // the subject is one line by contract; the dialog holds it to one
+	assert.equal(commitDialogBody("", "s".repeat(200), 1).split("\n")[1], "s".repeat(160) + "…"); // and to the preview's width
+	const reason = Array.from({ length: 30 }, (_, i) => `reason line ${i}`).join("\n");
+	const ask = askDialogBody("git   push", reason).split("\n");
+	assert.ok(ask.length <= DIALOG_MAX_ROWS, `${ask.length} rows`);
+	assert.deepEqual(ask.slice(0, 2), ["pi-kit: approve this command?", "git push"]);
+	assert.match(ask.at(-1)!, /^… \(\+\d+ more lines\)$/);
+	assert.equal(postDialogBody("owner/repo#12", "summary 100 chars").split("\n").length, 3);
+	const calls = Array.from({ length: 20 }, (_, i) => `bash(cmd${i})`).join("\n");
+	const confirm = continueConfirmBody(calls).split("\n");
+	assert.ok(confirm.length <= DIALOG_MAX_ROWS, `${confirm.length} rows`);
+	assert.match(confirm[0]!, /^The last run stopped/);
+	assert.match(confirm.at(-1)!, /^Continuing tells the model/);
+	assert.equal(continueConfirmBody("").split("\n").length, 3);
 });
 
 process.exit(failures === 0 ? 0 : 1);
