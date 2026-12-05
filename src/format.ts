@@ -12,6 +12,7 @@ import { ALL_ACTIONS } from "./approvals.ts";
 import type { SoftSection } from "./config.ts";
 import { githubErrorMessage, type AnchorMove, type PostComment } from "./post.ts";
 import { trailerLines, type Identity } from "./identity.ts";
+import { clipLine } from "./util.ts";
 
 /** Wrap one chained next-step hint — appended to a result only when the step is real for the caller. */
 function nextHint(text: string): string {
@@ -100,12 +101,43 @@ export function approvalRecordFailedReason(err: string): string {
 
 // --- dialog bodies ----------------------------------------------------------------------------
 
+/**
+ * A dialog body's row budget — a 24-row terminal minus the selector's own chrome
+ * (two borders, three spacers, the option list, the key hints). pi renders a dialog's
+ * text unbounded and its option list last, so an over-tall body pushes the choices
+ * off-screen; every approval dialog composes within this budget.
+ */
+export const DIALOG_MAX_ROWS = 12;
+
+/** Keep `lines` within `max` rows: the head stays, the cut names how many lines were left out. */
+export function fitLines(lines: readonly string[], max: number): string[] {
+	if (lines.length <= max) return [...lines];
+	const keep = Math.max(0, max - 1);
+	return [...lines.slice(0, keep), `… (+${lines.length - keep} more lines)`];
+}
+
 export function askDialogTitle(): string {
 	return "pi-kit: approve this command?";
 }
 
+/** The gated-command dialog: title, the one-line preview, then the classifier's reason within the budget. */
+export function askDialogBody(cmd: string, reason: string): string {
+	return [askDialogTitle(), previewCommand(cmd), ...fitLines(reason.split("\n").filter((l) => l !== ""), DIALOG_MAX_ROWS - 2)].join("\n");
+}
+
 export function commitDialogTitle(): string {
 	return "pi-kit: commit the staged diff?";
+}
+
+/**
+ * The commit dialog: title, subject, a note on where the message body lives, then the
+ * staged stat within the budget — the subject and the files are what an approval reads;
+ * the body is the landed commit's to read.
+ */
+export function commitDialogBody(stat: string, subject: string, messageLines: number): string {
+	const note = messageLines > 1 ? [`(${messageLines - 1} more message lines — in the landed commit)`] : [];
+	const statLines = stat.replace(/\n+$/, "") === "" ? [] : stat.replace(/\n+$/, "").split("\n"); // git pads file names: the first line keeps its leading space
+	return [commitDialogTitle(), clipLine(subject, 160), ...note, "", ...fitLines(statLines, DIALOG_MAX_ROWS - 3 - note.length)].join("\n");
 }
 
 export const DIALOG_CHOICES_ONCE_REFUSE = ["Approve once", "Refuse"] as const;
@@ -253,7 +285,7 @@ export function postThreadAnchors(threads: PostComment[], moved: AnchorMove[]): 
 
 /** The post dialog — target and what submits, capped (the full texts live in the conversation). */
 export function postDialogBody(target: string, submitted: string): string {
-	return ["pi-kit: post to GitHub?", target, submitted].join("\n");
+	return fitLines(["pi-kit: post to GitHub?", target, submitted], DIALOG_MAX_ROWS).join("\n");
 }
 
 export function postBody(kind: string, target: string, url: string, submitted: string, approvalSource: string): string {
@@ -335,6 +367,8 @@ export function continueConfirmTitle(): string {
 	return "pi-kit: resume the interrupted run?";
 }
 
+/** The confirm's body: the intro, the unanswered calls within the budget, the closing line — the intro and the closing always show. */
 export function continueConfirmBody(calls: string): string {
-	return ["The last run stopped with these tool calls unanswered — interrupted mid-run, or cut at the output limit before they ran — so no result exists for them:", calls, "", "Continuing tells the model they produced no result — it may run them again."].join("\n");
+	const lines = calls === "" ? [] : calls.split("\n");
+	return ["The last run stopped with these tool calls unanswered — interrupted mid-run, or cut at the output limit before they ran — so no result exists for them:", ...fitLines(lines, DIALOG_MAX_ROWS - 3), "", "Continuing tells the model they produced no result — it may run them again."].join("\n");
 }
