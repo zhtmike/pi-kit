@@ -458,10 +458,14 @@ cancels a pending call, and prints the usage.
   the call in flight and a late answer lands nowhere; the titler's slot is
   separate and untouched by either.
 - **The widget** — two elements under the key `pi-kit-btw`, placed below the
-  editor: a header naming the question (80 chars), then the body — `asking …`,
-  the answer, or the failure. No focus steal, no blocked-status report, so it
-  holds while the main run streams; it goes at the next `/btw` or a bare
-  `/btw`, never at `agent_settled`. The string-array widget carries no
+  editor: a header naming the question (80 chars) with the dismissal hint
+  (`bare /btw clears`), then the body — `asking …`, the answer, or the
+  failure. No focus steal, no blocked-status report, so it holds while the
+  main run streams; it goes when the next prompt starts a run, at the next
+  `/btw`, or at a bare `/btw` — never at `agent_settled`, which can fire
+  before the answer is read or while the call is in flight. A `/btw` still
+  in flight when the prompt submits is not cancelled: its answer lands and
+  then follows the same rule. The string-array widget carries no
   width, so the body's bound is a character cap (720 — about nine rows at 80
   columns) with a truncation marker; the row count is approximate. Failure is
   a body line, never silence: a deadline names `btw.timeoutMs`, an error

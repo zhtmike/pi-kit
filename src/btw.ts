@@ -223,10 +223,10 @@ export function answerText(content: readonly { type: string; text?: string }[]):
 
 export const BTW_WIDGET_KEY = "pi-kit-btw";
 
-/** The widget's two elements: the header naming the question, and the body — the loading line, the answer, or the failure. */
+/** The widget's two elements: the header naming the question with the dismissal hint, and the body — the loading line, the answer, or the failure. */
 export function btwWidgetLines(question: string, body: string): string[] {
 	const q = question.replace(/\s+/g, " ").trim();
-	return [`pi-kit /btw${q === "" ? "" : ` ${clipLine(q, 80)}`} →`, clip(body, BTW_MAX_CHARS)];
+	return [`pi-kit /btw${q === "" ? "" : ` ${clipLine(q, 80)}`} → (bare /btw clears)`, clip(body, BTW_MAX_CHARS)];
 }
 
 export const BTW_LOADING = "asking …";

@@ -57,9 +57,10 @@ The reply is reduced to plain text in the prompt's language, capped at
 below the editor, from a snapshot of the active branch, the live run
 status, and GPU/CPU probes read through a closed, shell-free table — and
 never enters the session: nothing is written, the main run is untouched,
-the main prompt cache survives. `btw.model` names the side model with no
-default; a missing or unresolvable pin turns `/btw` off with one warning
-at start.
+the main prompt cache survives. The answer stays until your next prompt,
+the next `/btw`, or a bare `/btw`. `btw.model` names the side model with
+no default; a missing or unresolvable pin turns `/btw` off with one
+warning at start.
 
 ## `/continue`
 
