@@ -6,7 +6,8 @@
  * the user's TUI message grants gated actions, the agent calls `approve`,
  * which records the grant with the quoted source (the audit trail) — the
  * floors consult the recorded set, dialogs' "for this session" uses the same
- * record, and replay folds file order with a clear terminating what precedes.
+ * record, and replay folds the active branch in path order (foldGrants), a quit
+ * ending grants in time.
  */
 
 export type ApprovalAction = "commit" | "push" | "pr" | "comment" | "tag" | "release" | "destructive";
@@ -41,11 +42,55 @@ export function actionOfShape(shape: string): ShapeAction | undefined {
 	return map[shape];
 }
 
-/** Fold one recorded entry onto a grant set (replay folds file order; a clear terminates what precedes). */
+/** Fold one recorded entry onto a grant set (replay folds in order; a clear terminates what precedes). */
 export type ApprovalEntry = { granted?: ApprovalAction[]; cleared?: boolean; source?: string };
 export function foldEntry(set: Set<ApprovalAction>, e: ApprovalEntry): Set<ApprovalAction> {
 	if (e.cleared) return new Set();
 	for (const a of e.granted ?? []) set.add(a);
+	return set;
+}
+
+/** The slice of a session entry the replay reads — pi's `SessionEntry` is assignable. */
+export interface GrantEntry {
+	type: string;
+	id?: string;
+	customType?: string;
+	data?: unknown;
+}
+
+const field = (data: unknown, name: string): unknown => (data !== null && typeof data === "object" ? (data as Record<string, unknown>)[name] : undefined);
+const isCleared = (data: unknown): boolean => field(data, "cleared") === true;
+/** The valid actions a recorded entry grants — nothing when `granted` is not an array of action names. */
+const grantedOf = (data: unknown): ApprovalAction[] => {
+	const granted = field(data, "granted");
+	return Array.isArray(granted) ? granted.filter(isApprovalAction) : [];
+};
+
+/**
+ * The grants in force on the active branch: our `custom` entries folded in path
+ * order under validation, so a legacy or hand-edited entry adds nothing it did not
+ * validly say. A quit ends grants in time, not along the branch — a grant is live
+ * only while no `cleared` of ours sits after it anywhere in `fileEntries` (the
+ * append-only file order is time order), so `/tree` to before a past quit
+ * resurrects nothing; an entry the file does not position is dead, and a
+ * duplicated id takes its earliest position — the fail-closed side.
+ */
+export function foldGrants(branch: readonly GrantEntry[], fileEntries: readonly GrantEntry[], customType: string): Set<ApprovalAction> {
+	const ours = (e: GrantEntry): boolean => e.type === "custom" && e.customType === customType;
+	const position = new Map<string, number>();
+	let lastClear = -1;
+	fileEntries.forEach((e, i) => {
+		if (e.id !== undefined && !position.has(e.id)) position.set(e.id, i);
+		if (ours(e) && isCleared(e.data)) lastClear = i;
+	});
+	let set = new Set<ApprovalAction>();
+	for (const e of branch) {
+		if (!ours(e)) continue;
+		const at = e.id === undefined ? undefined : position.get(e.id);
+		if (at === undefined || at < lastClear) continue;
+		if (isCleared(e.data)) set = new Set();
+		else set = foldEntry(set, { granted: grantedOf(e.data) });
+	}
 	return set;
 }
 

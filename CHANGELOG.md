@@ -13,6 +13,15 @@ The titler's config is soft; the gates stay hard.
   The last layer carrying the section decides it — a valid later section
   repairs an earlier broken one. Unknown keys and bad gate values keep the
   fence and the abort.
+- **Session grants replay along the active branch.** The replay folded
+  `getEntries()` — every branch of the session file — and never re-ran after
+  `/tree`, so a grant made on an abandoned branch covered the active one and
+  the footer kept the pre-navigation set. It now folds `getBranch()` at every
+  session start and after every `/tree` navigation, under validation (a
+  legacy entry with `granted: "push"` or an unknown action name folds
+  nothing), and a quit ends grants in time: a `cleared` entry anywhere after
+  a grant in file order ends it, so navigating to before a past quit's
+  clear restores nothing — `destructive` included.
 
 ## 0.10.0 — 2026-12-03
 

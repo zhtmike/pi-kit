@@ -178,7 +178,8 @@ owner's TUI session (mode `tui`, no child markers — lanes and headless runs
 never self-approve; their channel is `standingAllows`; child detection keys
 on `PI_MINIMAL_DISPATCH_CHILD=1`, the marker pi-minimal-dispatch sets on its
 lanes — renaming it is a cross-package contract). Grants last until
-quit, survive compaction (session entries), replay in file order, and show
+quit, survive compaction (session entries), replay along the active branch
+— at every session start and after every `/tree` navigation — and show
 on the footer as action names (`approved: commit, push`; the quoted source
 lives in the session entry — the audit trail, not the footer). Dialog
 "for-this-session" clicks use
@@ -425,7 +426,9 @@ the texts live in `src/format.ts` under test.
 
 One footer line: `approved: <actions>` while session grants are in force,
 empty otherwise — grants render as action names and survive reload/resume
-(rebuilt from session entries; fork and quit clear them). Everything else
+(rebuilt from the active branch's entries at session start and after `/tree`;
+fork and quit clear them, and a quit's clear holds wherever the leaf later
+goes — navigating to before it restores nothing). Everything else
 lives where it happens: claim blocks and refusals in the blocked tool
 result, approval-record failures at the point of failure (the `approve`
 tool errors; a dialog whose for-this-session click failed to persist says

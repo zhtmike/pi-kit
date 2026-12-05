@@ -18,7 +18,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import { defineTool, isToolCallEventType, type AgentToolResult, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { loadConfig, standingCovers, type LoadedConfig, type PiKitConfig, type SessionTitleConfig } from "./config.ts";
 import { classifyCommand } from "./classify.ts";
-import { ALL_ACTIONS, actionOfShape, foldEntry, isApprovalAction, refuseCovered, type ApprovalAction } from "./approvals.ts";
+import { ALL_ACTIONS, actionOfShape, foldGrants, isApprovalAction, refuseCovered, type ApprovalAction } from "./approvals.ts";
 import { commitDisclosure, commitMessage, identityFrom } from "./identity.ts";
 import { findBind, recordBinds, sha256File, spendBind } from "./binds.ts";
 import { ensureClaimAt, selfOf } from "./claimrun.ts";
@@ -137,14 +137,9 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", (event, ctx) => {
 		currentSid = ctx.sessionManager.getSessionId() ?? "";
 		bindStatusSink((line) => ctx.ui.setStatus("pi-kit", line));
-		// In-memory state rebuilds from the file at every session_start; a fork
-		// clears so a later reload does not replay the parent's set.
-		grants = new Set();
-		for (const entry of ctx.sessionManager.getEntries()) {
-			if (entry.type === "custom" && (entry as any).customType === APPROVAL_ENTRY) {
-				grants = foldEntry(grants, ((entry as any).data ?? {}) as any);
-			}
-		}
+		// In-memory state rebuilds from the active branch at every session_start and after /tree;
+		// a fork clears so a later reload does not replay the parent's set.
+		grants = foldGrants(ctx.sessionManager.getBranch(), ctx.sessionManager.getEntries(), APPROVAL_ENTRY);
 		if (event.reason === "fork") {
 			recordEntry({ cleared: true });
 			grants = new Set();
@@ -153,6 +148,11 @@ export default function (pi: ExtensionAPI) {
 		approvalFooter();
 	});
 
+	pi.on("session_tree", (_event, ctx) => {
+		// /tree moves the leaf: grants follow the branch now in force, footer included.
+		grants = foldGrants(ctx.sessionManager.getBranch(), ctx.sessionManager.getEntries(), APPROVAL_ENTRY);
+		approvalFooter();
+	});
 	pi.on("session_shutdown", (event) => {
 		// Only quit unlinks — reload/new/resume/fork keep the tree the returning process occupies.
 		if (event.reason !== "quit") return;
