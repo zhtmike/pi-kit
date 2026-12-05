@@ -8,6 +8,7 @@
  */
 
 import type { SessionTitleConfig, SoftSection } from "./config.ts";
+import { clip, textOf } from "./util.ts";
 
 /** The slice of a chat model the resolver reads — pi's `Model<Api>` is assignable. */
 export interface TitleModel {
@@ -19,15 +20,6 @@ export interface TitleModel {
 export interface TitleEntry {
 	type: string;
 	message?: { role?: string; content?: unknown };
-}
-
-function textOf(content: unknown): string {
-	if (typeof content === "string") return content;
-	if (!Array.isArray(content)) return "";
-	return content
-		.filter((b) => b !== null && typeof b === "object" && (b as { type?: unknown }).type === "text" && typeof (b as { text?: unknown }).text === "string")
-		.map((b) => (b as { text: string }).text)
-		.join("\n");
 }
 
 /**
@@ -59,12 +51,6 @@ const EXAMPLES: readonly (readonly [message: string, title: string])[] = [
 	["Why does the login page redirect-loop on mobile Safari? nginx config below: server { listen 443; …", "Fix login redirect loop on mobile Safari"],
 	["修复 src/auth/retry.spec.ts 里登录重试的偶发失败——在 CI 高负载下才复现，先不要排查", "修复登录重试测试偶发失败"],
 ];
-
-/** Cut to `maxChars` code points, marked when cut — a pasted log must not become the whole request. */
-export function clip(text: string, maxChars: number): string {
-	const chars = Array.from(text.trim());
-	return chars.length <= maxChars ? chars.join("") : `${chars.slice(0, maxChars).join("")}\n…[truncated]`;
-}
 
 /**
  * The titling request. The system prompt is the configured instructions plus
@@ -98,7 +84,7 @@ export type TitleModelPick<T extends TitleModel> = { ok: true; model: T } | { ok
  */
 export function resolveTitleModel<T extends TitleModel>(
 	section: SoftSection,
-	cfg: SessionTitleConfig,
+	cfg: { model: string },
 	hasAuth: (m: T) => boolean,
 	find: (provider: string, modelId: string) => T | undefined,
 ): TitleModelPick<T> {

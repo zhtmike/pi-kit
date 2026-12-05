@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { cleanTitle, clip, firstUserPrompt, resolveTitleModel, titleRequest, type TitleModel } from "../src/title.ts";
+import { cleanTitle, firstUserPrompt, resolveTitleModel, titleRequest, type TitleModel } from "../src/title.ts";
+import { clip } from "../src/util.ts";
 import { DEFAULT_SESSION_TITLE, type SessionTitleConfig } from "../src/config.ts";
 
 let failures = 0;

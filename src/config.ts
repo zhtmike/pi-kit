@@ -5,10 +5,10 @@
  * replace, never merge; `sessionTitle` is one key — a later layer's object
  * replaces the whole section). Any layer may carry a partial file. A gate key
  * that is unknown or invalid throws naming the file and the valid choices —
- * never a silent fallback. A soft section (the session titler) that is missing
- * or invalid is turned off with a warning instead: nothing it feeds can weaken
- * a gate. Destructive/refuse shapes are rejected at load: a standing allow may
- * only cover ask-tier shapes.
+ * never a silent fallback. A soft section (the session titler, `/btw`) that is
+ * missing or invalid is turned off with a warning instead: nothing it feeds can
+ * weaken a gate. Destructive/refuse shapes are rejected at load: a standing
+ * allow may only cover ask-tier shapes.
  */
 
 import * as fs from "node:fs";
@@ -33,7 +33,8 @@ export interface StandingAllow {
 }
 
 /** A section whose config error turns it off instead of fencing the session. */
-export type SoftSection = "sessionTitle";
+export type SoftSection = "sessionTitle" | "btw";
+export const SOFT_SECTIONS: readonly SoftSection[] = ["sessionTitle", "btw"];
 
 /** A soft section its config turned off; the startup notice keys on `section`. */
 export interface ConfigWarning {
@@ -51,7 +52,21 @@ export interface PiKitConfig {
 	standingAllows: StandingAllow[];
 	/** The session titler (title.ts); null while it is off — `LoadedConfig.warnings` says why. */
 	sessionTitle: SessionTitleConfig | null;
+	/** The `/btw` side question (btw.ts); null while it is off — `LoadedConfig.warnings` says why. */
+	btw: BtwConfig | null;
 }
+
+export interface BtwConfig {
+	/** `"provider/model-id"` — the side-question model; no default, a section without one is off. */
+	model: string;
+	/** Deadline for each side call, in milliseconds. */
+	timeoutMs: number;
+}
+
+/** `/btw`'s tunable field — everything but the model, which has no default. */
+export type BtwTuning = Omit<BtwConfig, "model">;
+
+export const DEFAULT_BTW: BtwTuning = { timeoutMs: 30_000 };
 
 export interface SessionTitleConfig {
 	/** `"provider/model-id"` — the titling model; no default, a section without one is off. */
@@ -71,7 +86,7 @@ export type SessionTitleTuning = Omit<SessionTitleConfig, "model">;
 
 export interface LoadedConfig {
 	config: PiKitConfig;
-	/** The soft sections off after the last layer — at most one per section. */
+	/** The soft sections off after the last layer, in `SOFT_SECTIONS` order — one per off section. */
 	warnings: ConfigWarning[];
 }
 
@@ -90,6 +105,7 @@ export const DEFAULT_CONFIG: PiKitConfig = {
 	ownerLogins: [],
 	standingAllows: [],
 	sessionTitle: null, // off until a layer names its model
+	btw: null,
 };
 
 function readConfigFile(file: string): Record<string, unknown> {
@@ -160,14 +176,47 @@ function parseSessionTitle(value: unknown, source: string): { section: SessionTi
 	return { section: { model, ...tuning } };
 }
 
+const BTW_KEYS = ["model", ...Object.keys(DEFAULT_BTW)] as readonly (keyof BtwConfig)[];
+const BTW_INT_RANGES: Record<keyof BtwTuning, readonly [number, number]> = { timeoutMs: [1, 600_000] };
+
+/** `btw` follows `sessionTitle`'s rules: one key, replaced whole; off with its diagnostic when broken. */
+function parseBtw(value: unknown, source: string): { section: BtwConfig | null; warning?: string } {
+	const off = (message: string) => ({ section: null, warning: message });
+	if (value === null || typeof value !== "object" || Array.isArray(value)) {
+		return off(`config key 'btw' in ${source} must be an object {${BTW_KEYS.join(", ")}}, got ${JSON.stringify(value)}`);
+	}
+	const tuning: BtwTuning = { ...DEFAULT_BTW };
+	let model: string | undefined;
+	for (const [key, v] of Object.entries(value)) {
+		if (!(BTW_KEYS as readonly string[]).includes(key)) {
+			return off(`unknown config key 'btw.${key}' in ${source} — valid keys: ${BTW_KEYS.map((k) => `btw.${k}`).join(", ")}`);
+		}
+		if (key === "model") {
+			if (typeof v !== "string" || !/^[^/\s]+\/\S+$/.test(v)) {
+				return off(`config key 'btw.model' in ${source} must be "provider/model-id", got ${JSON.stringify(v)}`);
+			}
+			model = v;
+		} else {
+			const k = key as keyof typeof BTW_INT_RANGES;
+			const [min, max] = BTW_INT_RANGES[k];
+			if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) {
+				return off(`config key 'btw.${key}' in ${source} must be an integer ${min}–${max}, got ${JSON.stringify(v)}`);
+			}
+			tuning[k] = v;
+		}
+	}
+	if (model === undefined) return { section: null };
+	return { section: { model, ...tuning } };
+}
+
 /**
  * Fold one layer onto `cfg`. Throws on an unknown key or an invalid gate value;
- * returns the diagnostic of this layer's `sessionTitle` when it is broken (the
- * section is already off), undefined otherwise.
+ * returns each soft section's diagnostic when this layer's copy of it is
+ * broken (the section is already off), nothing for the sections it leaves alone.
  */
-function applyOverrides(cfg: PiKitConfig, overrides: Record<string, unknown>, source: string): string | undefined {
+function applyOverrides(cfg: PiKitConfig, overrides: Record<string, unknown>, source: string): Partial<Record<SoftSection, string>> {
 	const known = new Set(Object.keys(DEFAULT_CONFIG));
-	let soft: string | undefined;
+	const soft: Partial<Record<SoftSection, string>> = {};
 	for (const [key, value] of Object.entries(overrides)) {
 		if (!known.has(key)) {
 			throw new Error(`unknown config key '${key}' in ${source} — valid keys: ${[...known].join(", ")}`);
@@ -210,18 +259,27 @@ function applyOverrides(cfg: PiKitConfig, overrides: Record<string, unknown>, so
 		} else if (key === "sessionTitle") {
 			const parsed = parseSessionTitle(value, source);
 			cfg.sessionTitle = parsed.section;
-			soft = parsed.warning;
+			soft.sessionTitle = parsed.warning;
+		} else if (key === "btw") {
+			const parsed = parseBtw(value, source);
+			cfg.btw = parsed.section;
+			soft.btw = parsed.warning;
 		}
 	}
 	return soft;
 }
 
+const UNSET_MODEL_FIX: Record<SoftSection, { label: string; example: string }> = {
+	sessionTitle: { label: "the session titler is off", example: '{ "sessionTitle": { "model": "provider/model-id" } }' },
+	btw: { label: "/btw is off", example: '{ "btw": { "model": "provider/model-id" } }' },
+};
+
 /**
  * Load the effective configuration: defaults, then the agent-dir file, then the
  * project file. Throws with the offending file path and valid choices on any
  * invalid gate key. A soft section that is missing or invalid comes back off
- * (`null`) with one warning naming the fix — a titler with no model included.
- * The last layer carrying `sessionTitle` decides it: a valid one turns an
+ * (`null`) with one warning naming the fix — a section with no model included.
+ * The last layer carrying a soft section decides it: a valid one turns an
  * earlier broken section on, a broken one turns an earlier valid one off.
  */
 export function loadConfig(projectRoot: string = process.cwd()): LoadedConfig {
@@ -229,23 +287,28 @@ export function loadConfig(projectRoot: string = process.cwd()): LoadedConfig {
 	const agentFile = path.join(agentDir, CONFIG_NAME);
 	const projectFile = path.join(projectRoot, ".pi", CONFIG_NAME);
 	let cfg: PiKitConfig = { ...DEFAULT_CONFIG, ownerLogins: [...DEFAULT_CONFIG.ownerLogins], standingAllows: [...DEFAULT_CONFIG.standingAllows] };
-	let warning: ConfigWarning | undefined;
+	const diagnostics = new Map<SoftSection, string>();
 	for (const [overrides, source] of [
 		[readConfigFile(agentFile), agentFile],
 		[readConfigFile(projectFile), projectFile],
 	] as const) {
 		const soft = applyOverrides(cfg, overrides, source);
-		if (Object.hasOwn(overrides, "sessionTitle")) warning = soft === undefined ? undefined : { section: "sessionTitle", message: soft };
+		for (const section of SOFT_SECTIONS) {
+			if (!Object.hasOwn(overrides, section)) continue;
+			if (soft[section] === undefined) diagnostics.delete(section);
+			else diagnostics.set(section, soft[section]!);
+		}
 	}
-	if (cfg.sessionTitle === null && warning === undefined) {
-		warning = {
-			section: "sessionTitle",
-			message:
-				`config key 'sessionTitle.model' is not set in ${agentFile} or ${projectFile} — the session titler is off; ` +
-				'{ "sessionTitle": { "model": "provider/model-id" } } with a cheap model from pi --list-models',
-		};
+	const warnings: ConfigWarning[] = [];
+	for (const section of SOFT_SECTIONS) {
+		if (cfg[section] !== null) continue;
+		const fix = UNSET_MODEL_FIX[section];
+		warnings.push({
+			section,
+			message: diagnostics.get(section) ?? `config key '${section}.model' is not set in ${agentFile} or ${projectFile} — ${fix.label}; ${fix.example} with a cheap model from pi --list-models`,
+		});
 	}
-	return { config: cfg, warnings: warning === undefined ? [] : [warning] };
+	return { config: cfg, warnings };
 }
 
 /** Whether `shapes` covers `shape` for the repo identified as `repoIdent` ("owner/name" or undefined outside a parseable remote). */

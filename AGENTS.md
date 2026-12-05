@@ -7,19 +7,19 @@ Guidance for AI agents working in this repository.
 `pi-kit` is a personal [pi](https://pi.dev) extensions package (pi ≥ 1.7.0) —
 hard-boundary tools for the owner's machines: a checkout claim (one live
 session per git work tree), a git/gh approval floor, review-surface
-scaffolds, and an automatic session titler. It is git-installed
+scaffolds, an automatic session titler, and the `/btw` side question. It is git-installed
 (`pi install git:github.com/zhtmike/pi-kit`), never published to npm. Read
 [docs/api.md](docs/api.md) first — it is the user-facing contract; tool
 schemas are the model-facing half of the same contract. When code and docs
 disagree, that is a bug in one of them; fix the disagreement, not just the
 code. Non-goals (docs/api.md): no judgment gating, no MCP, no network of its
-own beyond the user's gh CLI and the titler's model call, no cross-harness
+own beyond the user's gh CLI and the titler's and `/btw`'s model calls, no cross-harness
 portability, no publish.
 
 Surface discipline: the settled tools are the whole surface — `checkout`,
-`approve`, `commit`, `bind`, `draft`, `post`; the titler adds no tool or
-command; no slash commands, no new option, state, or action without a payer
-against docs/api.md. Tool
+`approve`, `commit`, `bind`, `draft`, `post`; the titler adds no tool, and the
+one user-invoked command is `/btw`; no new command, option, state, or action
+without a payer against docs/api.md. Tool
 descriptions stay lean (purpose, workflow skeleton, semantics the parameter
 names don't carry, warnings code cannot enforce) — schema text rides every
 request, so a description that grows past that core is a defect; workflow
@@ -28,8 +28,9 @@ The full reference never enters context.
 
 ## Layout
 
-- `src/index.ts` — the ONE manifest entry and all glue: config fence, the claim floor (registered first — its block short-circuits before any ask dialog), the git/gh bash floor, the six tools, dialogs, quit hygiene, the footer sink, the session titler (one background model call per interactive session, never over a hand-set name)
-- `src/title.ts` — the titler's pure core: first-prompt selection, request, model resolution, title sanitizer
+- `src/index.ts` — the ONE manifest entry and all glue: config fence, the claim floor (registered first — its block short-circuits before any ask dialog), the git/gh bash floor, the six tools, dialogs, quit hygiene, the footer sink, the session titler (one background model call per interactive session, never over a hand-set name), the `/btw` command (a detached side call under its own in-flight slot, answered in a widget)
+- `src/title.ts` — the titler's pure core: first-prompt selection, request, model resolution (one resolver for every pinned-model section), title sanitizer
+- `src/btw.ts` — `/btw`'s pure core: the branch snapshot, the in-flight tracker, the closed probe table, the request, the widget-line shapers, the in-flight slot
 - `src/classify.ts` — the tier table (pure)
 - `src/claim.ts` / `src/claimrun.ts` / `src/stamp.ts` — claim rows, runner, stamp/lock IO
 - `src/approvals.ts` — the gate-action vocabulary, shape→action map, session-approval record/replay core: `foldGrants` replays the active branch under validation, a quit ending grants in time (pure; recognition is the agent's judgment via `approve`)
@@ -38,16 +39,16 @@ The full reference never enters context.
 - `src/identity.ts` — agent/model identity, trailers, commit messages, markers, disclosures (pure)
 - `src/format.ts` — every composite human-facing text: result bodies, dialog bodies, `[next: …]` hints, footer labels (pure; decision-attached reasons stay with their decisions in claim/classify)
 - `src/binds.ts` — `.pi/REVIEW_BINDS.json` under the lock discipline
-- `src/config.ts` — pi-convention nested config (defaults → agent dir → project); gate keys throw at load, a soft section (`sessionTitle`) turns its feature off with a warning
+- `src/config.ts` — pi-convention nested config (defaults → agent dir → project); gate keys throw at load; a soft section (`sessionTitle`, `btw`) turns its feature off with a warning
 - `src/githelp.ts` — git shells over `pi.exec` (passed in; host-free module) plus draft's lookups (head/base/remote/log-range)
 - `src/status.ts` — the one footer status line, parts merged
-- `src/util.ts` — pure helpers (slugify, shell-path expansion)
+- `src/util.ts` — pure helpers (slugify, shell-path expansion, text clipping)
 - `tests/*.test.ts` — plain `node` scripts, no framework; the pure modules under `src/**` import no host package (only `src/index.ts`, the glue entry, does) so the tests run bare
 
 ## Working rules
 
 - Fail loudly, never silently fall back: a refusal names the exact fix — the API tool, the config key, the escape action. Wrong input names itself and the valid choices.
-- Fail closed at gate and init: a config error registers the blocking handler first, then aborts (`ctx.shutdown()` in TUI/RPC; `process.exit(1)` in print/JSON) — a factory throw would silently drop the extension and leave the process ungated. A soft section's error (the titler's) warns at start and turns the section off instead: the gates read none of them.
+- Fail closed at gate and init: a config error registers the blocking handler first, then aborts (`ctx.shutdown()` in TUI/RPC; `process.exit(1)` in print/JSON) — a factory throw would silently drop the extension and leave the process ungated. A soft section's error (the titler's, `/btw`'s) warns at start and turns the section off instead: the gates read none of them.
 - Handler registration order inside `src/index.ts` is the short-circuit order — the claim floor registers before the git/gh floor; cross-package order is pi's (loose extensions load first — assumed absent on the owner's machines).
 - The bash floors are token-grade, not a shell AST: git and gh both gate by blacklist — only the high-risk rows of docs/api.md gate, everything else allows (an unknown global flag asks). The redirection/script, alias-injection, and exotic-writer tunnels are named in docs/api.md, not "fixed" with a parser.
 - Standing assumptions recorded, not enforced: no git aliases on the owner's machines (if one appears, `git config --get alias.<word>` shows the expansion before trusting the aliased command); a human-run `git clean -fdx`/`git stash -u` destroys `.pi/worktrees/*` (nested worktrees are invisible to it).
@@ -57,7 +58,7 @@ The full reference never enters context.
 
 ## Testing
 
-`npm test` (twelve plain-node suites on the pure cores) and the typecheck gates
+`npm test` (thirteen plain-node suites on the pure cores) and the typecheck gates
 in CI (floor 1.7.0, canary latest). UI/event wiring is proven by live runs —
 the proving scenarios live in the repo's design history; when you exercise
 one, record what ran in the PR description.

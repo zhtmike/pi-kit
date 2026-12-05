@@ -324,6 +324,6 @@ export function sessionTitleFailedNotice(reason: string): string {
 
 /** The startup notify line for a soft section its config turned off — the diagnostic names the fix (docs/api.md, Configuration). */
 export function sectionOffNotice(section: SoftSection, message: string): string {
-	const label: Record<SoftSection, string> = { sessionTitle: "session titler" };
+	const label: Record<SoftSection, string> = { sessionTitle: "session titler", btw: "/btw" };
 	return `pi-kit: ${label[section]} off — ${message}`;
 }

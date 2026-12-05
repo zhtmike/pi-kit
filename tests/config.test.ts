@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { DEFAULT_CONFIG, DEFAULT_SESSION_TITLE, loadConfig, standingCovers, ASK_SHAPES, type LoadedConfig } from "../src/config.ts";
+import { DEFAULT_BTW, DEFAULT_CONFIG, DEFAULT_SESSION_TITLE, loadConfig, standingCovers, ASK_SHAPES, type ConfigWarning, type LoadedConfig } from "../src/config.ts";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -46,38 +46,47 @@ const loadWith = (files: Record<string, string>): LoadedConfig => {
 };
 
 const unsetModel = /config key 'sessionTitle\.model' is not set in .*agent\/pi-kit\.json or .*proj\/\.pi\/pi-kit\.json — the session titler is off; \{ "sessionTitle": \{ "model": "provider\/model-id" \} \} with a cheap model from pi --list-models/;
+const unsetBtw = /config key 'btw\.model' is not set in .*agent\/pi-kit\.json or .*proj\/\.pi\/pi-kit\.json — \/btw is off; \{ "btw": \{ "model": "provider\/model-id" \} \} with a cheap model from pi --list-models/;
+/** The warnings keyed by section — one per off section, none for a section in force. */
+const bySection = (warnings: ConfigWarning[]): Partial<Record<ConfigWarning["section"], string>> => Object.fromEntries(warnings.map((w) => [w.section, w.message]));
 
 const offWith = (files: Record<string, string>, re: RegExp): void => {
 	const { config, warnings } = loadWith(files);
 	assert.equal(config.sessionTitle, null);
-	assert.equal(warnings.length, 1);
-	assert.equal(warnings[0]!.section, "sessionTitle");
-	assert.match(warnings[0]!.message, re);
+	assert.equal(warnings.filter((w) => w.section === "sessionTitle").length, 1);
+	assert.match(bySection(warnings).sessionTitle!, re);
 };
 
-t("defaults: no files → the titler is off with one warning naming both files and the fix; the gates take their defaults", () => {
-	offWith({}, unsetModel);
-	assert.deepEqual(loadWith({}).config, DEFAULT_CONFIG);
+t("defaults: no files → both soft sections off, one warning each in section order, naming both files and the fix; the gates take their defaults", () => {
+	const { config, warnings } = loadWith({});
+	assert.deepEqual(config, DEFAULT_CONFIG);
+	assert.deepEqual(warnings.map((w) => w.section), ["sessionTitle", "btw"]);
+	assert.match(warnings[0]!.message, unsetModel);
+	assert.match(warnings[1]!.message, unsetBtw);
 });
 
-t("defaults: only the titler model set → empty owners, no standing allows, the titler's other fields defaulted, no warnings", () => {
+t("defaults: only the titler model set → empty owners, no standing allows, the titler's fields defaulted; /btw off with its own warning", () => {
 	const { config: cfg, warnings } = loadWith({ "agent/pi-kit.json": JSON.stringify({ sessionTitle: { model: "zai/glm-5.3-flash" } }) });
 	assert.deepEqual(cfg.ownerLogins, []);
 	assert.deepEqual(cfg.standingAllows, []);
 	assert.equal(cfg.agentName, "pi");
 	assert.deepEqual(cfg.sessionTitle, { ...DEFAULT_SESSION_TITLE, model: "zai/glm-5.3-flash" });
-	assert.deepEqual(warnings, []);
+	assert.equal(cfg.btw, null);
+	assert.deepEqual(warnings.map((w) => w.section), ["btw"]);
+	assert.match(warnings[0]!.message, unsetBtw);
 });
 
 t("nested overwrite: agent dir then project, later layers win whole keys", () => {
-	const { config: cfg } = loadWith({
-		"agent/pi-kit.json": JSON.stringify({ agentName: "k", ownerLogins: ["a"], standingAllows: [{ repo: "a/r", shapes: ["push"] }], sessionTitle: { model: "zai/glm-5.3-flash" } }),
+	const { config: cfg, warnings } = loadWith({
+		"agent/pi-kit.json": JSON.stringify({ agentName: "k", ownerLogins: ["a"], standingAllows: [{ repo: "a/r", shapes: ["push"] }], sessionTitle: { model: "zai/glm-5.3-flash" }, btw: { model: "zai/glm-5.3-flash", timeoutMs: 1000 } }),
 		"proj/.pi/pi-kit.json": JSON.stringify({ ownerLogins: ["b"] }),
 	});
 	assert.equal(cfg.agentName, "k"); // untouched key survives from agent layer
 	assert.deepEqual(cfg.ownerLogins, ["b"]); // arrays replace, never merge
 	assert.equal(cfg.standingAllows.length, 1);
 	assert.equal(cfg.sessionTitle?.model, "zai/glm-5.3-flash"); // the whole section survives as one key
+	assert.deepEqual(cfg.btw, { model: "zai/glm-5.3-flash", timeoutMs: 1000 }); // so does btw, field by field
+	assert.deepEqual(warnings, []);
 });
 
 t("unknown key throws naming the file and valid keys", () => {
@@ -85,7 +94,7 @@ t("unknown key throws naming the file and valid keys", () => {
 		const prev = process.env.PI_CODING_AGENT_DIR;
 		process.env.PI_CODING_AGENT_DIR = path.join(dir, "agent");
 		try {
-			assert.throws(() => loadConfig(dir), /unknown config key 'nope'.*agentName, ownerLogins, standingAllows/);
+			assert.throws(() => loadConfig(dir), /unknown config key 'nope'.*agentName, ownerLogins, standingAllows, sessionTitle, btw/);
 		} finally {
 			if (prev === undefined) delete process.env.PI_CODING_AGENT_DIR;
 			else process.env.PI_CODING_AGENT_DIR = prev;
@@ -129,7 +138,7 @@ t("ask shapes are the only allowable set", () => {
 
 t("sessionTitle: a partial object takes defaults for the fields it leaves out — except the model", () => {
 	const { config, warnings } = loadWith({ "agent/pi-kit.json": JSON.stringify({ sessionTitle: { model: "zai/glm-5.3-flash", maxLength: 30 } }) });
-	assert.deepEqual(warnings, []);
+	assert.equal(bySection(warnings).sessionTitle, undefined);
 	assert.deepEqual(config.sessionTitle, { ...DEFAULT_SESSION_TITLE, model: "zai/glm-5.3-flash", maxLength: 30 });
 	const every = loadWith({
 		"agent/pi-kit.json": JSON.stringify({
@@ -148,7 +157,7 @@ t("sessionTitle: a later layer replaces the whole object — unset fields return
 	const later = loadWith({ ...agent, "proj/.pi/pi-kit.json": JSON.stringify({ sessionTitle: { model: "anthropic/claude-haiku", maxLength: 40 } }) });
 	assert.equal(later.config.sessionTitle?.maxLength, 40);
 	assert.equal(later.config.sessionTitle?.promptChars, DEFAULT_SESSION_TITLE.promptChars); // the agent layer's section is gone whole
-	assert.deepEqual(later.warnings, []);
+	assert.equal(bySection(later.warnings).sessionTitle, undefined);
 	// A later section without the model drops it too — keys whole cuts both ways, and the warning says so.
 	offWith({ ...agent, "proj/.pi/pi-kit.json": JSON.stringify({ sessionTitle: { maxLength: 40 } }) }, unsetModel);
 });
@@ -158,7 +167,7 @@ t("sessionTitle: last layer wins both ways — a valid later section turns an ea
 	const valid = { "proj/.pi/pi-kit.json": JSON.stringify({ sessionTitle: { model: "zai/glm-5.3-flash" } }) };
 	const repaired = loadWith({ ...broken, ...valid });
 	assert.deepEqual(repaired.config.sessionTitle, { ...DEFAULT_SESSION_TITLE, model: "zai/glm-5.3-flash" });
-	assert.deepEqual(repaired.warnings, []); // the superseded diagnostic describes a section not in force
+	assert.equal(bySection(repaired.warnings).sessionTitle, undefined); // the superseded diagnostic describes a section not in force
 	offWith({ "agent/pi-kit.json": JSON.stringify({ sessionTitle: { model: "zai/glm-5.3-flash" } }), "proj/.pi/pi-kit.json": JSON.stringify({ sessionTitle: "on" }) }, /config key 'sessionTitle' in .*proj\/\.pi\/pi-kit\.json must be an object/);
 });
 
@@ -187,8 +196,48 @@ t("a broken sessionTitle never fences: the gate keys beside it still load, and a
 	assert.equal(config.agentName, "k");
 	assert.deepEqual(config.ownerLogins, ["a"]);
 	assert.equal(config.sessionTitle, null);
-	assert.equal(warnings.length, 1);
+	assert.match(bySection(warnings).sessionTitle!, /config key 'sessionTitle' in .*pi-kit\.json must be an object/);
 	assert.throws(() => loadWith({ "agent/pi-kit.json": JSON.stringify({ nope: 1, sessionTitle: "on" }) }), /unknown config key 'nope'/);
+});
+
+// --- btw — the second soft section, the same rules ------------------------------------------------
+
+const btwOffWith = (files: Record<string, string>, re: RegExp): void => {
+	const { config, warnings } = loadWith({ "agent/pi-kit.json": JSON.stringify({ sessionTitle: { model: "zai/glm-5.3-flash" } }), ...files });
+	assert.equal(config.btw, null);
+	assert.equal(warnings.filter((w) => w.section === "btw").length, 1);
+	assert.match(bySection(warnings).btw!, re);
+};
+
+t("btw: model required, timeoutMs defaulted or set within its range; no warning while it is in force", () => {
+	const { config, warnings } = loadWith({ "agent/pi-kit.json": JSON.stringify({ sessionTitle: { model: "zai/glm-5.3-flash" }, btw: { model: "zai/glm-5.3-flash" } }) });
+	assert.deepEqual(config.btw, { ...DEFAULT_BTW, model: "zai/glm-5.3-flash" });
+	assert.deepEqual(warnings, []);
+	const tuned = loadWith({ "agent/pi-kit.json": JSON.stringify({ btw: { model: "zai/glm-5.3-flash", timeoutMs: 600_000 } }) });
+	assert.deepEqual(tuned.config.btw, { model: "zai/glm-5.3-flash", timeoutMs: 600_000 });
+	assert.deepEqual(tuned.warnings.map((w) => w.section), ["sessionTitle"]); // the titler is the one off here
+});
+
+t("btw: absent, model-less, null, or malformed turns /btw off with the diagnostic naming key, file, and shape", () => {
+	btwOffWith({}, unsetBtw);
+	btwOffWith({ "proj/.pi/pi-kit.json": JSON.stringify({ btw: { timeoutMs: 1000 } }) }, unsetBtw);
+	btwOffWith({ "proj/.pi/pi-kit.json": JSON.stringify({ btw: null }) }, /config key 'btw' in .*proj\/\.pi\/pi-kit\.json must be an object \{model, timeoutMs\}, got null/);
+	btwOffWith({ "proj/.pi/pi-kit.json": JSON.stringify({ btw: { model: "zai/glm-5.3-flash", titel: 1 } }) }, /unknown config key 'btw\.titel' in .*pi-kit\.json — valid keys: btw\.model, btw\.timeoutMs/);
+	btwOffWith({ "proj/.pi/pi-kit.json": JSON.stringify({ btw: { model: "flash" } }) }, /config key 'btw\.model' in .*pi-kit\.json must be "provider\/model-id", got "flash"/);
+	btwOffWith({ "proj/.pi/pi-kit.json": JSON.stringify({ btw: { model: "zai/glm-5.3-flash", timeoutMs: 0 } }) }, /config key 'btw\.timeoutMs' in .*pi-kit\.json must be an integer 1–600000, got 0/);
+});
+
+t("btw: last layer wins both ways, and each section is decided on its own", () => {
+	const broken = { "agent/pi-kit.json": JSON.stringify({ btw: "on" }) };
+	const valid = { "proj/.pi/pi-kit.json": JSON.stringify({ btw: { model: "zai/glm-5.3-flash" } }) };
+	const repaired = loadWith({ ...broken, ...valid });
+	assert.deepEqual(repaired.config.btw, { ...DEFAULT_BTW, model: "zai/glm-5.3-flash" });
+	assert.equal(bySection(repaired.warnings).btw, undefined);
+	btwOffWith({ "agent/pi-kit.json": JSON.stringify({ btw: { model: "zai/glm-5.3-flash" } }), "proj/.pi/pi-kit.json": JSON.stringify({ btw: { model: "zai/glm-5.3-flash", timeoutMs: 1.5 } }) }, /'btw\.timeoutMs' in .*proj\/\.pi\/pi-kit\.json must be an integer 1–600000, got 1\.5/);
+	// A valid btw beside a broken sessionTitle: one warning, for the titler only.
+	const mixed = loadWith({ "agent/pi-kit.json": JSON.stringify({ btw: { model: "zai/glm-5.3-flash" }, sessionTitle: "on" }) });
+	assert.deepEqual(mixed.config.btw, { ...DEFAULT_BTW, model: "zai/glm-5.3-flash" });
+	assert.deepEqual(mixed.warnings.map((w) => w.section), ["sessionTitle"]);
 });
 
 process.exit(failures === 0 ? 0 : 1);

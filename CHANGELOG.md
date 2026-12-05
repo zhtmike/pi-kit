@@ -2,7 +2,8 @@
 
 ## 0.11.0 — 2026-12-05
 
-The titler's config is soft; the gates stay hard.
+The titler's config is soft, `/btw` answers side questions out of band, and
+grants replay along the active branch; the gates stay hard.
 
 - **Titler config failures no longer fence.** A missing, malformed, or
   invalid `sessionTitle` section — no model included — aborted pi at load
@@ -22,6 +23,17 @@ The titler's config is soft; the gates stay hard.
   nothing), and a quit ends grants in time: a `cleared` entry anywhere after
   a grant in file order ends it, so navigating to before a past quit's
   clear restores nothing — `destructive` included.
+- **`/btw`: one side question, answered out of band.** `/btw <question>`
+  asks one question and shows the answer once below the editor — from a
+  snapshot of the active branch's last dozen entries, the live run status
+  (how long, which tool call is active), and two read-only probes (`gpu`,
+  `cpu`) run from a closed argv table with no shell — and never enters the
+  session: no entry, no message, and the main prompt cache intact (a later
+  main turn read its cached prefix in the live run). The handler returns
+  after the loading line, so an idle prompt is never held; a newer `/btw`
+  aborts the older call. `btw` is a soft section like `sessionTitle`:
+  `model` has no default — a missing or unresolvable pin turns `/btw` off
+  with one warning at start.
 
 ## 0.10.0 — 2026-12-03
 

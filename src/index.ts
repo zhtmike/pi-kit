@@ -16,7 +16,7 @@ import * as path from "node:path";
 import { Type } from "typebox";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { defineTool, isToolCallEventType, type AgentToolResult, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { loadConfig, standingCovers, type LoadedConfig, type PiKitConfig, type SessionTitleConfig } from "./config.ts";
+import { loadConfig, standingCovers, type BtwConfig, type LoadedConfig, type PiKitConfig, type SessionTitleConfig } from "./config.ts";
 import { classifyCommand } from "./classify.ts";
 import { ALL_ACTIONS, actionOfShape, foldGrants, isApprovalAction, refuseCovered, type ApprovalAction } from "./approvals.ts";
 import { commitDisclosure, commitMessage, identityFrom } from "./identity.ts";
@@ -40,6 +40,7 @@ import { anchorsOutsideDiff, checkPrBody, parseDiffedFiles, postRequest, settleA
 import { setStatusPart, bindStatusSink } from "./status.ts";
 import { readStamp, stampPath, unlinkIfOurs } from "./stamp.ts";
 import { cleanTitle, firstUserPrompt, resolveTitleModel, titleRequest } from "./title.ts";
+import { BTW_LOADING, BTW_WIDGET_KEY, PROBES, PROBE_MAX_BUFFER, PROBE_NAMES, PROBE_TIMEOUT_MS, answerText, btwFailureLine, btwRequest, btwWidgetLines, createInFlightSlot, createTracker, probeText, sessionSnapshot, type InFlightSlot, type InFlightStatus, type InFlightTracker, type ProbeStep, type StepResult } from "./btw.ts";
 import { expandShellPath, slugify, UNEXPANDED_RE } from "./util.ts";
 import * as F from "./format.ts";
 
@@ -793,6 +794,105 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 	pi.registerTool(postTool);
+	// --- /btw — the one-shot side question ------------------------------------------------------
+	// The handler returns after the loading line: pi awaits command handlers, and at idle an awaited side call
+	// would hold the owner's next prompt — so the probes and the model call run detached under the slot below.
+
+	let btwModel: Model<Api> | null = null;
+	let btwOffReason: string | null = null;
+	const tracker: InFlightTracker = createTracker();
+	const btwSlot: InFlightSlot = createInFlightSlot();
+
+	pi.on("agent_start", () => tracker.on({ type: "agent_start", at: Date.now() }));
+	pi.on("tool_execution_start", (e) => tracker.on({ type: "tool_execution_start", at: Date.now(), toolCallId: e.toolCallId, toolName: e.toolName, args: e.args }));
+	pi.on("tool_execution_end", (e) => tracker.on({ type: "tool_execution_end", toolCallId: e.toolCallId }));
+	pi.on("agent_settled", () => tracker.on({ type: "agent_settled" }));
+	pi.on("session_shutdown", () => btwSlot.release());
+
+	/** Every step under the slot's signal — a newer /btw or a shutdown stops the probes too. */
+	async function runSteps(steps: readonly ProbeStep[], cwd: string, signal: AbortSignal): Promise<StepResult[]> {
+		return Promise.all(
+			steps.map(async (s): Promise<StepResult> => {
+				const r = await pi.exec(s.argv[0]!, s.argv.slice(1), { cwd, timeout: PROBE_TIMEOUT_MS, maxBuffer: PROBE_MAX_BUFFER, signal });
+				return { argv: s.argv, stdout: r.stdout, stderr: r.stderr, code: r.code, killed: r.killed, truncated: r.truncated };
+			}),
+		);
+	}
+
+	type BtwOutcome = { ok: true; text: string } | { ok: false; kind: "deadline" | "error" | "empty"; detail: string };
+
+	/**
+	 * The side call: probes first, in parallel, then one model request under the slot's signal. Takes no
+	 * context — everything session-bound is read at dispatch, since a /resume in the probe window would
+	 * leave a context read after the await throwing on a stale session.
+	 */
+	async function askBtw(
+		question: string,
+		snapshot: string,
+		status: InFlightStatus,
+		model: Model<Api>,
+		registry: ExtensionContext["modelRegistry"],
+		cwd: string,
+		signal: AbortSignal,
+	): Promise<BtwOutcome> {
+		const probes = await Promise.all(PROBE_NAMES.map(async (name): Promise<readonly [string, string]> => [name, probeText(name, await runSteps(PROBES[name], cwd, signal))]));
+		const req = btwRequest(question, snapshot, status, probes);
+		let result;
+		try {
+			result = await registry.streamSimple(model, req, { signal, reasoning: "low", maxTokens: req.maxTokens, cacheRetention: "none" }).result();
+		} catch (e) {
+			return { ok: false, kind: signal.aborted ? "deadline" : "error", detail: (e as Error).message };
+		}
+		if (result.stopReason === "aborted") return { ok: false, kind: "deadline", detail: "" };
+		if (result.stopReason === "error") return { ok: false, kind: "error", detail: result.errorMessage ?? "" };
+		const text = answerText(result.content);
+		return text === "" ? { ok: false, kind: "empty", detail: "" } : { ok: true, text };
+	}
+
+	pi.registerCommand("btw", {
+		description: "Ask one side question out of band — answered once below the editor from a session snapshot, the live status, and GPU/CPU probes; never enters the session",
+		handler: async (args, ctx) => {
+			if (!ctx.hasUI) return;
+			if (args.trim() === "") {
+				btwSlot.release(); // the dismissal is a cancel: a late answer must not re-set the widget
+				ctx.ui.setWidget(BTW_WIDGET_KEY, undefined);
+				ctx.ui.notify("usage: /btw <question> — one question, answered once below the editor; a bare /btw clears the widget and cancels a pending one", "info");
+				return;
+			}
+			if (btwModel === null || cfg.btw === null) {
+				if (btwOffReason === null) throw new Error("/btw is off with no reason recorded — loadConfig warns for an off section and the resolver records its own; environment defect, report it");
+				ctx.ui.notify(F.sectionOffNotice("btw", btwOffReason), "warning");
+				return;
+			}
+			// Everything session-bound is read here, before the first await (see askBtw).
+			const question = args.trim();
+			const snapshot = sessionSnapshot(ctx.sessionManager.getBranch());
+			const status = tracker.status(Date.now());
+			const { registry, cwd, ui } = { registry: ctx.modelRegistry, cwd: ctx.cwd, ui: ctx.ui };
+			const timeoutMs = cfg.btw.timeoutMs;
+			const { controller, isCurrent } = btwSlot.take();
+			const show = (body: string): void => {
+				if (!isCurrent()) return;
+				try {
+					ui.setWidget(BTW_WIDGET_KEY, btwWidgetLines(question, body), { placement: "belowEditor" });
+				} catch {
+					/* a throw inside a detached chain is an unhandled rejection — the one thing this catch is for */
+				}
+			};
+			show(BTW_LOADING);
+			const timer = setTimeout(() => controller.abort(), timeoutMs);
+			timer.unref();
+			const done = (body: string): void => {
+				clearTimeout(timer);
+				show(body);
+			};
+			void askBtw(question, snapshot, status, btwModel, registry, cwd, controller.signal).then(
+				(r) => done(r.ok ? r.text : btwFailureLine(r.kind, r.detail, timeoutMs)),
+				(e: unknown) => done(btwFailureLine("error", (e as Error).message, timeoutMs)),
+			);
+		},
+	});
+
 	// --- session titles --------------------------------------------------------------------
 	// One background call per interactive session names it from its first user prompt, with the configured model or none
 	// (resolved at session start — a bad pin turns the titler off); a name set by hand wins, checked at trigger and at set time.
@@ -814,15 +914,27 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", (_event, ctx) => {
 		// A soft section's config error is a startup warning, never a fence — the gates read none of these sections.
 		if (ctx.hasUI) for (const w of loaded.warnings) ctx.ui.notify(F.sectionOffNotice(w.section, w.message), "warning");
+		const resolve = (section: "sessionTitle" | "btw", pin: { model: string }) =>
+			resolveTitleModel<Model<Api>>(section, pin, (m) => ctx.modelRegistry.hasConfiguredAuth(m), (p, id) => ctx.modelRegistry.find(p, id));
 		titleModel = null;
-		if (titler === null) return;
-		const pick = resolveTitleModel<Model<Api>>("sessionTitle", titler, (m) => ctx.modelRegistry.hasConfiguredAuth(m), (p, id) => ctx.modelRegistry.find(p, id));
-		if (pick.ok) {
-			titleModel = pick.model;
-			return;
+		if (titler !== null) {
+			const pick = resolve("sessionTitle", titler);
+			if (pick.ok) titleModel = pick.model;
+			else {
+				titler = null;
+				if (ctx.hasUI) ctx.ui.notify(F.sectionOffNotice("sessionTitle", pick.reason), "warning");
+			}
 		}
-		titler = null;
-		if (ctx.hasUI) ctx.ui.notify(F.sectionOffNotice("sessionTitle", pick.reason), "warning");
+		btwModel = null;
+		btwOffReason = loaded.warnings.find((w) => w.section === "btw")?.message ?? null;
+		if (cfg.btw !== null) {
+			const pick = resolve("btw", cfg.btw);
+			if (pick.ok) btwModel = pick.model;
+			else {
+				btwOffReason = pick.reason;
+				if (ctx.hasUI) ctx.ui.notify(F.sectionOffNotice("btw", pick.reason), "warning");
+			}
+		}
 	});
 
 	/** The background call: ask, sanitize, set — every failure is one warning naming the fix. */

@@ -1,8 +1,8 @@
 # pi-kit API reference
 
 Personal hard-boundary tools for the [pi](https://pi.dev) coding agent. One
-extension entry (`src/index.ts`): six single-word tools, two floors, and
-the session titler. Git-installed:
+extension entry (`src/index.ts`): six single-word tools, two floors, the
+session titler, and the `/btw` side question. Git-installed:
 
 ```
 pi install git:github.com/zhtmike/pi-kit
@@ -37,10 +37,11 @@ key or an invalid value throws naming the file and the valid choices. A
 config error fences the session: every gated operation blocks naming the
 error, TUI and RPC show it at start, and the process aborts (RPC at once, the
 TUI after the first run settles — pi defers a shutdown request until then;
-print/JSON exit 1). One exception: a **soft section** — `sessionTitle`, the
-titler — that is missing, malformed, or invalid turns that feature off
-instead, and start shows one warning naming the file, the key, and the fix.
-The gates never read a soft section, so none is weakened by one.
+print/JSON exit 1). One exception: a **soft section** — `sessionTitle` (the
+titler) or `btw` (`/btw`) — that is missing, malformed, or invalid turns
+that feature off instead, and start shows one warning per off section
+naming the file, the key, and the fix. The gates never read a soft
+section, so none is weakened by one.
 
 ```jsonc
 {
@@ -56,6 +57,10 @@ The gates never read a soft section, so none is weakened by one.
 		"promptChars": 2000,                // how much of the first prompt the titling model sees
 		"timeoutMs": 20000,                 // the background call's deadline
 		"instructions": "You title a coding-agent session from its first user message. …" // the titling model's system message
+	},
+	"btw": {                            // the /btw side question — a soft section like sessionTitle
+		"model": "zai/glm-5.3-flash",       // required, no default: without it /btw is off and start warns
+		"timeoutMs": 30000                  // deadline for each side call
 	}
 }
 ```
@@ -77,6 +82,12 @@ layer's section carries the model too, or it is dropped with the rest of the
 earlier layer's section. A valid later section turns an earlier broken one
 on, and the earlier warning is not shown — it describes a section no longer
 in force.
+
+`btw` is the other soft section and follows the same rules — one key
+replaced whole, `model` required with no default, `timeoutMs` 1–600000 —
+and its warning reads `pi-kit: /btw off — …`; while it is off, `/btw`
+refuses with that text instead of answering. Each section is decided on its
+own layer by layer.
 
 ## The checkout claim
 
@@ -408,8 +419,58 @@ aborted; a cleared name stays clear for the rest of the process).
   unnamed.
 - **Config** — the `sessionTitle` section: `model` (required), `maxLength`,
   `promptChars`, `timeoutMs`, `instructions`. A config error in the section
-  turns the titler off with a startup warning — the one soft section
+  turns the titler off with a startup warning — it is a soft section
   ([Configuration](#configuration)).
+
+## `/btw`
+
+A user-invoked command: `/btw <question>` asks one side question out of band
+and shows the answer once, below the editor. It never touches the main
+conversation — no entry of any kind is written, no message is sent, the main
+run is not interrupted, and the main prompt cache is untouched (a separate
+request with its own small context and `cacheRetention: "none"`; a later
+main turn still reads its cached prefix). Bare `/btw` clears the widget,
+cancels a pending call, and prints the usage.
+
+- **Input** — the question first, then three fenced blocks the code composes:
+  the last twelve message-bearing entries of the active branch, one line each
+  (user and assistant text, the assistant's tool calls as `name(argument)`,
+  tool results as ok/error with their first chars, `!` commands — `!!` ones
+  are excluded from the main context and skipped here too — and custom
+  messages), oldest dropped first under 6000 characters; the live in-flight
+  status — idle, or running for how long with the active tool calls and
+  their elapsed time (`agent_start` → `agent_settled`; `agent_end` is not
+  final and is not consulted); and the probe output.
+- **Probes** — a closed, code-owned read-only table over `pi.exec`: `gpu`
+  (`nvidia-smi` utilization, memory, temperature, and the compute apps) and
+  `cpu` (`/proc/loadavg` and the processor count). Every row runs on every
+  `/btw`, eagerly and in parallel — each step an argv array with no shell, a
+  5 s timeout and a 64 KiB output cap, the head of the output kept under
+  4 KiB and a kill or nonzero exit named on the command line. The model never
+  selects what runs: there is no tool schema and no second call.
+- **The call** — one request to `btw.model`, under `btw.timeoutMs`, with the
+  titler's `cacheRetention: "none"`, `reasoning: "low"`, and a 1024-token
+  answer cap; the system prompt asks for plain text under ~90 words and "not
+  determinable" over a guess. The handler returns after setting the loading
+  line — pi awaits command handlers, and at idle an awaited side call would
+  hold the next prompt — and the call runs detached under `/btw`'s own
+  in-flight slot: a newer `/btw`, a bare `/btw`, or the session's end aborts
+  the call in flight and a late answer lands nowhere; the titler's slot is
+  separate and untouched by either.
+- **The widget** — two elements under the key `pi-kit-btw`, placed below the
+  editor: a header naming the question (80 chars), then the body — `asking …`,
+  the answer, or the failure. No focus steal, no blocked-status report, so it
+  holds while the main run streams; it goes at the next `/btw` or a bare
+  `/btw`, never at `agent_settled`. The string-array widget carries no
+  width, so the body's bound is a character cap (720 — about nine rows at 80
+  columns) with a truncation marker; the row count is approximate. Failure is
+  a body line, never silence: a deadline names `btw.timeoutMs`, an error
+  carries the message, an empty reply says so. In RPC mode the same widget
+  lines ride `setWidget`.
+- **Model** — `btw.model` is the configured one or none, resolved once at
+  session start with the titler's resolver; a pin that is unknown or
+  unauthenticated turns `/btw` off with the startup warning naming the fix
+  (`pi --list-models`; `/login`, then `/reload`).
 
 ## Result hints
 
@@ -439,9 +500,9 @@ the audit line lives in the transcript, never the footer.
 ## Non-goals
 
 No judgment gating, no MCP, no network of its own beyond the user's gh CLI
-(the `post` tool rides its authentication) and the titler's one model call,
-which rides the session's configured provider, no cross-harness portability,
-no publish.
+(the `post` tool rides its authentication) and the titler's and `/btw`'s model
+calls, which ride the session's configured providers; no cross-harness
+portability, no publish.
 The floor is a forgetting backstop, not a sandbox.
 Standing-assumption residue, documented rather than gated: git aliases
 (`git config --get alias.<word>` shows any that appear), `GIT_CONFIG_*`
