@@ -32,12 +32,15 @@ record, the footer display, and `standingAllows` shapes:
 
 pi's overlay convention — defaults, then `~/.pi/agent/pi-kit.json`
 (`PI_CODING_AGENT_DIR`), then `<project>/.pi/pi-kit.json`; later layers
-overwrite keys whole (arrays replace). Any layer may be partial; unknown keys
-and invalid values throw naming the file and the valid choices. A config
-error fences the session: every gated operation blocks naming the error, TUI
-and RPC show it at start, and the process aborts (RPC at once, the TUI after
-the first run settles — pi defers a shutdown request until then; print/JSON
-exit 1).
+overwrite keys whole (arrays replace). Any layer may be partial; an unknown
+key or an invalid value throws naming the file and the valid choices. A
+config error fences the session: every gated operation blocks naming the
+error, TUI and RPC show it at start, and the process aborts (RPC at once, the
+TUI after the first run settles — pi defers a shutdown request until then;
+print/JSON exit 1). One exception: a **soft section** — `sessionTitle`, the
+titler — that is missing, malformed, or invalid turns that feature off
+instead, and start shows one warning naming the file, the key, and the fix.
+The gates never read a soft section, so none is weakened by one.
 
 ```jsonc
 {
@@ -48,7 +51,7 @@ exit 1).
 		{ "repo": "*", "shapes": ["comment"] }
 	],
 	"sessionTitle": {                     // the session titler — one key, replaced whole by a later layer
-		"model": "zai/glm-5.3-flash",       // required, no default: an installed titler with no model throws at load
+		"model": "zai/glm-5.3-flash",       // required, no default: without it the titler is off and start warns
 		"maxLength": 60,                    // hard cap on the title, in code points
 		"promptChars": 2000,                // how much of the first prompt the titling model sees
 		"timeoutMs": 20000,                 // the background call's deadline
@@ -66,13 +69,14 @@ allow; a session `destructive` grant overrides it (the all-gates override).
 `sessionTitle` is one key — the [session titler](#session-titles)'s whole
 section. A later layer's object replaces it whole: fields it leaves out
 return to the defaults above, not to the earlier layer (the keys-whole rule
-every key follows); unknown subkeys and invalid values throw naming
-`sessionTitle.<key>`, the file, and the valid shape. `sessionTitle.model` has
-no default — the package is installed, so the titler runs, so its model must
-be named: a config with none throws at load like any other (fence, abort), the
-error naming both config paths and the key to set; a later layer's section
-carries the model too, or it is dropped with the rest of the earlier layer's
-section.
+every key follows), and the last layer carrying the section decides it. An
+unknown subkey, an invalid value, a non-object, or no model at all turns the
+titler off, the warning naming `sessionTitle.<key>`, the file, and the valid
+shape — for a missing model, both config paths and the key to set; a later
+layer's section carries the model too, or it is dropped with the rest of the
+earlier layer's section. A valid later section turns an earlier broken one
+on, and the earlier warning is not shown — it describes a section no longer
+in force.
 
 ## The checkout claim
 
@@ -379,9 +383,11 @@ aborted; a cleared name stays clear for the rest of the process).
   touched. Setting the name mid-run is pi's own `/name` path (a
   `session_info` entry at the current leaf).
 - **Model** — `sessionTitle.model` (`"provider/model-id"`, the first `/`
-  splits them) and nothing else: no pick, no fallback. It is required at load
-  ([Configuration](#configuration)); a pin that is unknown or unauthenticated
-  at call time is a warning naming the fix, never a substitute model. The
+  splits them) and nothing else: no pick, no fallback. It has no default
+  ([Configuration](#configuration)): a config with none turns the titler off
+  with one warning at start, and so does a pin that is unknown or
+  unauthenticated when the session starts — the warning names the fix
+  (`pi --list-models`; `/login`, then `/reload`), never a substitute model. The
   call asks for `reasoning: "minimal"` (pi's smallest thinking budget,
   clamped up where a model lacks the level), caps the answer at 4 ×
   `maxLength` tokens (floor 64; pi adds the thinking budget on top), sends no
@@ -400,8 +406,9 @@ aborted; a cleared name stays clear for the rest of the process).
   deadline is one `warning` notification naming the cause — the session stays
   unnamed.
 - **Config** — the `sessionTitle` section: `model` (required), `maxLength`,
-  `promptChars`, `timeoutMs`, `instructions`. A config error takes the
-  same fence as every other key (Configuration).
+  `promptChars`, `timeoutMs`, `instructions`. A config error in the section
+  turns the titler off with a startup warning — the one soft section
+  ([Configuration](#configuration)).
 
 ## Result hints
 

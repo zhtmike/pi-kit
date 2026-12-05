@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.11.0 — 2026-12-05
+
+The titler's config is soft; the gates stay hard.
+
+- **Titler config failures no longer fence.** A missing, malformed, or
+  invalid `sessionTitle` section — no model included — aborted pi at load
+  like a bad gate key. The gates never read the section, so it now turns the
+  titler off with one warning at start naming the file, the key, and the
+  fix; a pin that is unknown or unauthenticated gets the same warning at
+  start (naming `/login`, then `/reload`) instead of one at the first prompt.
+  The last layer carrying the section decides it — a valid later section
+  repairs an earlier broken one. Unknown keys and bad gate values keep the
+  fence and the abort.
+
 ## 0.10.0 — 2026-12-03
 
 The pi floor is 1.7.0, and the approval dialogs say what they are.

@@ -46,9 +46,9 @@ The entry also names an interactive session from its first user prompt —
 one background model call, never awaited by the run, once per session,
 never over a name set by hand — so `/resume` lists a title instead of a
 pasted paragraph. `sessionTitle.model` names the titling model and nothing
-else (no pick, no fallback); it is required — with the package installed, a
-config without it fails at load like any other config error. The reply is
-reduced to plain text in the prompt's language, capped at
+else (no pick, no fallback); it has no default. A config without it, or a
+pin pi cannot resolve, turns the titler off with one warning at start.
+The reply is reduced to plain text in the prompt's language, capped at
 `sessionTitle.maxLength`.
 
 ## Configuration
@@ -70,8 +70,9 @@ pi's overlay convention — defaults, then `~/.pi/agent/pi-kit.json`, then
 `destructive` for approve). `sessionTitle` is one key — a later layer
 replaces the whole section, unset fields returning to defaults (the other
 fields: `promptChars`, `timeoutMs`, `instructions`) — except `model`, which
-has no default. A bad config fences every gated op and aborts the session at
-startup.
+has no default. A bad gate key fences every gated op and aborts the session
+at startup; a bad `sessionTitle` section only turns the titler off, with a
+warning at start.
 
 Full reference: [docs/api.md](docs/api.md) · repo guide:
 [AGENTS.md](AGENTS.md) · contributing: [CONTRIBUTING.md](CONTRIBUTING.md)

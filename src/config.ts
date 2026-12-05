@@ -3,11 +3,12 @@
  * file (`PI_CODING_AGENT_DIR/pi-kit.json`), then the project file
  * (`<project>/.pi/pi-kit.json`); later layers overwrite keys whole (arrays
  * replace, never merge; `sessionTitle` is one key — a later layer's object
- * replaces the whole section). Any layer may carry a partial file; unknown
- * keys and invalid values throw naming the file and the valid choices — never
- * a silent fallback. `sessionTitle.model` has no default: an installed
- * titler with no model throws at load. Destructive/refuse shapes are rejected
- * at load: a standing allow may only cover ask-tier shapes.
+ * replaces the whole section). Any layer may carry a partial file. A gate key
+ * that is unknown or invalid throws naming the file and the valid choices —
+ * never a silent fallback. A soft section (the session titler) that is missing
+ * or invalid is turned off with a warning instead: nothing it feeds can weaken
+ * a gate. Destructive/refuse shapes are rejected at load: a standing allow may
+ * only cover ask-tier shapes.
  */
 
 import * as fs from "node:fs";
@@ -31,6 +32,16 @@ export interface StandingAllow {
 	shapes: AskShape[];
 }
 
+/** A section whose config error turns it off instead of fencing the session. */
+export type SoftSection = "sessionTitle";
+
+/** A soft section its config turned off; the startup notice keys on `section`. */
+export interface ConfigWarning {
+	section: SoftSection;
+	/** The raw diagnostic — the file, the key, the valid shape, the fix. */
+	message: string;
+}
+
 export interface PiKitConfig {
 	/** Name used in trailers, markers, and disclosures. */
 	agentName: string;
@@ -38,13 +49,13 @@ export interface PiKitConfig {
 	ownerLogins: string[];
 	/** Per-repo standing pre-approvals (tools and ask-tier command shapes). */
 	standingAllows: StandingAllow[];
-	/** The session titler (title.ts). */
-	sessionTitle: SessionTitleConfig;
+	/** The session titler (title.ts); null while it is off — `LoadedConfig.warnings` says why. */
+	sessionTitle: SessionTitleConfig | null;
 }
 
 export interface SessionTitleConfig {
-	/** `"provider/model-id"` — the titling model, required: loadConfig refuses to return without it (no default, no pick). */
-	model: string | null;
+	/** `"provider/model-id"` — the titling model; no default, a section without one is off. */
+	model: string;
 	/** Hard cap on the stored title, in code points (the prompt asks for it; the sanitizer enforces it). */
 	maxLength: number;
 	/** How much of the first prompt the titling model sees. */
@@ -55,8 +66,16 @@ export interface SessionTitleConfig {
 	instructions: string;
 }
 
-export const DEFAULT_SESSION_TITLE: SessionTitleConfig = {
-	model: null, // no default — loadConfig throws while no layer sets it
+/** The titler's tunable fields — everything but the model, which has no default. */
+export type SessionTitleTuning = Omit<SessionTitleConfig, "model">;
+
+export interface LoadedConfig {
+	config: PiKitConfig;
+	/** The soft sections off after the last layer — at most one per section. */
+	warnings: ConfigWarning[];
+}
+
+export const DEFAULT_SESSION_TITLE: SessionTitleTuning = {
 	maxLength: 60,
 	promptChars: 2000,
 	timeoutMs: 20_000,
@@ -70,7 +89,7 @@ export const DEFAULT_CONFIG: PiKitConfig = {
 	agentName: "pi",
 	ownerLogins: [],
 	standingAllows: [],
-	sessionTitle: { ...DEFAULT_SESSION_TITLE },
+	sessionTitle: null, // off until a layer names its model
 };
 
 function readConfigFile(file: string): Record<string, unknown> {
@@ -94,52 +113,61 @@ function readConfigFile(file: string): Record<string, unknown> {
 	return parsed as Record<string, unknown>;
 }
 
-const TITLE_KEYS = Object.keys(DEFAULT_SESSION_TITLE);
-
-/** One integer field of `sessionTitle` — whole numbers inside [min, max], nothing else. */
-function titleInt(key: string, value: unknown, min: number, max: number, source: string): number {
-	if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
-		throw new Error(`config key 'sessionTitle.${key}' in ${source} must be an integer ${min}–${max}, got ${JSON.stringify(value)}`);
-	}
-	return value;
-}
+const TITLE_KEYS = ["model", ...Object.keys(DEFAULT_SESSION_TITLE)] as readonly (keyof SessionTitleConfig)[];
+const TITLE_INT_RANGES: Record<Exclude<keyof SessionTitleTuning, "instructions">, readonly [number, number]> = {
+	maxLength: [1, 500],
+	promptChars: [1, 200_000],
+	timeoutMs: [1, 600_000],
+};
 
 /**
  * `sessionTitle` is one key: a layer's object replaces the whole section, unset
  * fields returning to defaults (never to the earlier layer) — the same
- * keys-whole rule every other key follows.
+ * keys-whole rule every other key follows. A bad section is off with its
+ * diagnostic; a section without the model is off with none here, and
+ * `loadConfig` names the unset key once both files are known.
  */
-function parseSessionTitle(value: unknown, source: string): SessionTitleConfig {
+function parseSessionTitle(value: unknown, source: string): { section: SessionTitleConfig | null; warning?: string } {
+	const off = (message: string) => ({ section: null, warning: message });
 	if (value === null || typeof value !== "object" || Array.isArray(value)) {
-		throw new Error(`config key 'sessionTitle' in ${source} must be an object {${TITLE_KEYS.join(", ")}}, got ${JSON.stringify(value)}`);
+		return off(`config key 'sessionTitle' in ${source} must be an object {${TITLE_KEYS.join(", ")}}, got ${JSON.stringify(value)}`);
 	}
-	const out: SessionTitleConfig = { ...DEFAULT_SESSION_TITLE };
+	const tuning: SessionTitleTuning = { ...DEFAULT_SESSION_TITLE };
+	let model: string | undefined;
 	for (const [key, v] of Object.entries(value)) {
-		if (!(TITLE_KEYS as string[]).includes(key)) {
-			throw new Error(`unknown config key 'sessionTitle.${key}' in ${source} — valid keys: ${TITLE_KEYS.map((k) => `sessionTitle.${k}`).join(", ")}`);
+		if (!(TITLE_KEYS as readonly string[]).includes(key)) {
+			return off(`unknown config key 'sessionTitle.${key}' in ${source} — valid keys: ${TITLE_KEYS.map((k) => `sessionTitle.${k}`).join(", ")}`);
 		}
 		if (key === "model") {
 			// The first "/" splits provider from id — ids may carry slashes of their own.
-			if (v !== null && (typeof v !== "string" || !/^[^/\s]+\/\S+$/.test(v))) {
-				throw new Error(`config key 'sessionTitle.model' in ${source} must be null or "provider/model-id", got ${JSON.stringify(v)}`);
+			if (typeof v !== "string" || !/^[^/\s]+\/\S+$/.test(v)) {
+				return off(`config key 'sessionTitle.model' in ${source} must be "provider/model-id", got ${JSON.stringify(v)}`);
 			}
-			out.model = v;
-		} else if (key === "maxLength") {
-			out.maxLength = titleInt(key, v, 1, 500, source);
-		} else if (key === "promptChars") {
-			out.promptChars = titleInt(key, v, 1, 200_000, source);
-		} else if (key === "timeoutMs") {
-			out.timeoutMs = titleInt(key, v, 1, 600_000, source);
+			model = v;
+		} else if (key === "instructions") {
+			if (typeof v !== "string" || v.trim() === "") return off(`config key 'sessionTitle.instructions' in ${source} must be a non-empty string, got ${JSON.stringify(v)}`);
+			tuning.instructions = v;
 		} else {
-			if (typeof v !== "string" || v.trim() === "") throw new Error(`config key 'sessionTitle.instructions' in ${source} must be a non-empty string, got ${JSON.stringify(v)}`);
-			out.instructions = v;
+			const k = key as keyof typeof TITLE_INT_RANGES;
+			const [min, max] = TITLE_INT_RANGES[k];
+			if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) {
+				return off(`config key 'sessionTitle.${key}' in ${source} must be an integer ${min}–${max}, got ${JSON.stringify(v)}`);
+			}
+			tuning[k] = v;
 		}
 	}
-	return out;
+	if (model === undefined) return { section: null };
+	return { section: { model, ...tuning } };
 }
 
-function applyOverrides(cfg: PiKitConfig, overrides: Record<string, unknown>, source: string): PiKitConfig {
+/**
+ * Fold one layer onto `cfg`. Throws on an unknown key or an invalid gate value;
+ * returns the diagnostic of this layer's `sessionTitle` when it is broken (the
+ * section is already off), undefined otherwise.
+ */
+function applyOverrides(cfg: PiKitConfig, overrides: Record<string, unknown>, source: string): string | undefined {
 	const known = new Set(Object.keys(DEFAULT_CONFIG));
+	let soft: string | undefined;
 	for (const [key, value] of Object.entries(overrides)) {
 		if (!known.has(key)) {
 			throw new Error(`unknown config key '${key}' in ${source} — valid keys: ${[...known].join(", ")}`);
@@ -180,32 +208,44 @@ function applyOverrides(cfg: PiKitConfig, overrides: Record<string, unknown>, so
 				return { repo, shapes: shapes as AskShape[] };
 			});
 		} else if (key === "sessionTitle") {
-			cfg.sessionTitle = parseSessionTitle(value, source);
+			const parsed = parseSessionTitle(value, source);
+			cfg.sessionTitle = parsed.section;
+			soft = parsed.warning;
 		}
 	}
-	return cfg;
+	return soft;
 }
 
 /**
  * Load the effective configuration: defaults, then the agent-dir file, then the
  * project file. Throws with the offending file path and valid choices on any
- * invalid input — including a session titler with no model: the package is
- * installed, so the titler runs, so its model must be named.
+ * invalid gate key. A soft section that is missing or invalid comes back off
+ * (`null`) with one warning naming the fix — a titler with no model included.
+ * The last layer carrying `sessionTitle` decides it: a valid one turns an
+ * earlier broken section on, a broken one turns an earlier valid one off.
  */
-export function loadConfig(projectRoot: string = process.cwd()): PiKitConfig {
+export function loadConfig(projectRoot: string = process.cwd()): LoadedConfig {
 	const agentDir = process.env.PI_CODING_AGENT_DIR ?? path.join(homedir(), ".pi", "agent");
 	const agentFile = path.join(agentDir, CONFIG_NAME);
 	const projectFile = path.join(projectRoot, ".pi", CONFIG_NAME);
-	let cfg: PiKitConfig = { ...DEFAULT_CONFIG, ownerLogins: [...DEFAULT_CONFIG.ownerLogins], standingAllows: [...DEFAULT_CONFIG.standingAllows], sessionTitle: { ...DEFAULT_SESSION_TITLE } };
-	cfg = applyOverrides(cfg, readConfigFile(agentFile), agentFile);
-	cfg = applyOverrides(cfg, readConfigFile(projectFile), projectFile);
-	if (cfg.sessionTitle.model === null) {
-		throw new Error(
-			`config key 'sessionTitle.model' is not set in ${agentFile} or ${projectFile} — the session titler needs its model: ` +
-				'{ "sessionTitle": { "model": "provider/model-id" } } with a cheap model from pi --list-models',
-		);
+	let cfg: PiKitConfig = { ...DEFAULT_CONFIG, ownerLogins: [...DEFAULT_CONFIG.ownerLogins], standingAllows: [...DEFAULT_CONFIG.standingAllows] };
+	let warning: ConfigWarning | undefined;
+	for (const [overrides, source] of [
+		[readConfigFile(agentFile), agentFile],
+		[readConfigFile(projectFile), projectFile],
+	] as const) {
+		const soft = applyOverrides(cfg, overrides, source);
+		if (Object.hasOwn(overrides, "sessionTitle")) warning = soft === undefined ? undefined : { section: "sessionTitle", message: soft };
 	}
-	return cfg;
+	if (cfg.sessionTitle === null && warning === undefined) {
+		warning = {
+			section: "sessionTitle",
+			message:
+				`config key 'sessionTitle.model' is not set in ${agentFile} or ${projectFile} — the session titler is off; ` +
+				'{ "sessionTitle": { "model": "provider/model-id" } } with a cheap model from pi --list-models',
+		};
+	}
+	return { config: cfg, warnings: warning === undefined ? [] : [warning] };
 }
 
 /** Whether `shapes` covers `shape` for the repo identified as `repoIdent` ("owner/name" or undefined outside a parseable remote). */

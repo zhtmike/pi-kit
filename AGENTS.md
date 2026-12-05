@@ -38,7 +38,7 @@ The full reference never enters context.
 - `src/identity.ts` — agent/model identity, trailers, commit messages, markers, disclosures (pure)
 - `src/format.ts` — every composite human-facing text: result bodies, dialog bodies, `[next: …]` hints, footer labels (pure; decision-attached reasons stay with their decisions in claim/classify)
 - `src/binds.ts` — `.pi/REVIEW_BINDS.json` under the lock discipline
-- `src/config.ts` — pi-convention nested config (defaults → agent dir → project)
+- `src/config.ts` — pi-convention nested config (defaults → agent dir → project); gate keys throw at load, a soft section (`sessionTitle`) turns its feature off with a warning
 - `src/githelp.ts` — git shells over `pi.exec` (passed in; host-free module) plus draft's lookups (head/base/remote/log-range)
 - `src/status.ts` — the one footer status line, parts merged
 - `src/util.ts` — pure helpers (slugify, shell-path expansion)
@@ -47,11 +47,11 @@ The full reference never enters context.
 ## Working rules
 
 - Fail loudly, never silently fall back: a refusal names the exact fix — the API tool, the config key, the escape action. Wrong input names itself and the valid choices.
-- Fail closed at gate and init: a config error registers the blocking handler first, then aborts (`ctx.shutdown()` in TUI/RPC; `process.exit(1)` in print/JSON) — a factory throw would silently drop the extension and leave the process ungated.
+- Fail closed at gate and init: a config error registers the blocking handler first, then aborts (`ctx.shutdown()` in TUI/RPC; `process.exit(1)` in print/JSON) — a factory throw would silently drop the extension and leave the process ungated. A soft section's error (the titler's) warns at start and turns the section off instead: the gates read none of them.
 - Handler registration order inside `src/index.ts` is the short-circuit order — the claim floor registers before the git/gh floor; cross-package order is pi's (loose extensions load first — assumed absent on the owner's machines).
 - The bash floors are token-grade, not a shell AST: git and gh both gate by blacklist — only the high-risk rows of docs/api.md gate, everything else allows (an unknown global flag asks). The redirection/script, alias-injection, and exotic-writer tunnels are named in docs/api.md, not "fixed" with a parser.
 - Standing assumptions recorded, not enforced: no git aliases on the owner's machines (if one appears, `git config --get alias.<word>` shows the expansion before trusting the aliased command); a human-run `git clean -fdx`/`git stash -u` destroys `.pi/worktrees/*` (nested worktrees are invisible to it).
-- Config is pi's overlay convention at both layers (`~/.pi/agent/pi-kit.json`, `.pi/pi-kit.json`); unknown keys, destructive/refuse standing shapes, and a session titler with no model throw at load.
+- Config is pi's overlay convention at both layers (`~/.pi/agent/pi-kit.json`, `.pi/pi-kit.json`); unknown keys and destructive/refuse standing shapes throw at load; a session titler with no model, a malformed section, or a pin that cannot be resolved warns at start and turns the titler off.
 - Tabs for indentation; WHY-comments only, two lines max; no PR/issue citations in comments.
 - Every behavior change ships with a unit test in the same change; run `npm test` and `npx tsc --noEmit` before declaring done.
 

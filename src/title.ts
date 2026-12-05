@@ -7,7 +7,7 @@
  * slices the host types satisfy.
  */
 
-import type { SessionTitleConfig } from "./config.ts";
+import type { SessionTitleConfig, SoftSection } from "./config.ts";
 
 /** The slice of a chat model the resolver reads — pi's `Model<Api>` is assignable. */
 export interface TitleModel {
@@ -93,24 +93,22 @@ export type TitleModelPick<T extends TitleModel> = { ok: true; model: T } | { ok
 
 /**
  * The titling model is the configured one or none — never a pick. The first
- * `/` splits `sessionTitle.model` into provider and id (ids may carry slashes
- * of their own); unknown and unauthenticated pins are loud, naming the fix.
- * `loadConfig` refuses an unset model, so that branch is the type's, not a
- * feature.
+ * `/` splits `<section>.model` into provider and id (ids may carry slashes of
+ * their own); unknown and unauthenticated pins are loud, naming the fix.
  */
 export function resolveTitleModel<T extends TitleModel>(
+	section: SoftSection,
 	cfg: SessionTitleConfig,
 	hasAuth: (m: T) => boolean,
 	find: (provider: string, modelId: string) => T | undefined,
 ): TitleModelPick<T> {
-	if (cfg.model === null) return { ok: false, reason: "sessionTitle.model is unset — loadConfig refuses a config without it" };
 	const slash = cfg.model.indexOf("/");
 	const pinned = find(cfg.model.slice(0, slash), cfg.model.slice(slash + 1));
 	if (pinned === undefined) {
-		return { ok: false, reason: `sessionTitle.model '${cfg.model}' is not a known model — use a provider/model-id from pi --list-models` };
+		return { ok: false, reason: `${section}.model '${cfg.model}' is not a known model — use a provider/model-id from pi --list-models` };
 	}
 	if (!hasAuth(pinned)) {
-		return { ok: false, reason: `sessionTitle.model '${cfg.model}' has no configured auth — /login for that provider` };
+		return { ok: false, reason: `${section}.model '${cfg.model}' has no configured auth — /login for that provider, then /reload (a login does not reload extensions)` };
 	}
 	return { ok: true, model: pinned };
 }

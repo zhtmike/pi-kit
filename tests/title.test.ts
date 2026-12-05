@@ -13,7 +13,7 @@ const t = (name: string, fn: () => void) => {
 	}
 };
 
-const st = (over: Partial<SessionTitleConfig> = {}): SessionTitleConfig => ({ ...DEFAULT_SESSION_TITLE, ...over });
+const st = (over: Partial<SessionTitleConfig> = {}): SessionTitleConfig => ({ model: "zai/glm-5.3-flash", ...DEFAULT_SESSION_TITLE, ...over });
 const model = (provider: string, id: string): TitleModel => ({ provider, id });
 const yes = () => true;
 
@@ -69,21 +69,10 @@ t("clip: short text passes whole; long text is cut to promptChars code points an
 
 // --- resolveTitleModel ----------------------------------------------------------------------
 
-t("resolveTitleModel: an unset model (unreachable past loadConfig) refuses without a lookup", () => {
-	let lookups = 0;
-	const pick = resolveTitleModel(st(), yes, () => {
-		lookups++;
-		return model("zai", "glm-5.3-flash");
-	});
-	assert.equal(lookups, 0);
-	assert.equal(pick.ok, false);
-	assert.match((pick as { reason: string }).reason, /sessionTitle\.model is unset — loadConfig refuses a config without it/);
-});
-
 t("resolveTitleModel: the configured model is used as found — the first \/ splits provider from id", () => {
 	const seen: string[] = [];
 	const found = model("openrouter", "meta/llama-3.1-8b");
-	const pick = resolveTitleModel(st({ model: "openrouter/meta/llama-3.1-8b" }), yes, (p, id) => {
+	const pick = resolveTitleModel("sessionTitle", st({ model: "openrouter/meta/llama-3.1-8b" }), yes, (p, id) => {
 		seen.push(`${p}|${id}`);
 		return found; // ids may carry slashes of their own
 	});
@@ -93,12 +82,12 @@ t("resolveTitleModel: the configured model is used as found — the first \/ spl
 
 t("resolveTitleModel: an unknown or unauthenticated pin is loud — no fallback, no other model is consulted", () => {
 	const cfg = st({ model: "anthropic/nope" });
-	const unknown = resolveTitleModel(cfg, yes, () => undefined);
+	const unknown = resolveTitleModel("sessionTitle", cfg, yes, () => undefined);
 	assert.equal(unknown.ok, false);
 	assert.match((unknown as { reason: string }).reason, /sessionTitle\.model 'anthropic\/nope' is not a known model — use a provider\/model-id from pi --list-models/);
-	const noauth = resolveTitleModel(cfg, () => false, () => model("anthropic", "nope"));
+	const noauth = resolveTitleModel("sessionTitle", cfg, () => false, () => model("anthropic", "nope"));
 	assert.equal(noauth.ok, false);
-	assert.match((noauth as { reason: string }).reason, /'anthropic\/nope' has no configured auth — \/login for that provider/);
+	assert.match((noauth as { reason: string }).reason, /'anthropic\/nope' has no configured auth — \/login for that provider, then \/reload \(a login does not reload extensions\)/);
 });
 
 // --- cleanTitle ------------------------------------------------------------------------------

@@ -9,6 +9,7 @@
  */
 
 import { ALL_ACTIONS } from "./approvals.ts";
+import type { SoftSection } from "./config.ts";
 import { githubErrorMessage, type AnchorMove, type PostComment } from "./post.ts";
 import { trailerLines, type Identity } from "./identity.ts";
 
@@ -319,4 +320,10 @@ export function draftKeptNote(file: string): string {
 /** The notify line when a session stays unnamed — the reason names the fix (docs/api.md, Session titles). */
 export function sessionTitleFailedNotice(reason: string): string {
 	return `pi-kit: session title not set — ${reason}`;
+}
+
+/** The startup notify line for a soft section its config turned off — the diagnostic names the fix (docs/api.md, Configuration). */
+export function sectionOffNotice(section: SoftSection, message: string): string {
+	const label: Record<SoftSection, string> = { sessionTitle: "session titler" };
+	return `pi-kit: ${label[section]} off — ${message}`;
 }

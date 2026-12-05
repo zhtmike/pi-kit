@@ -16,7 +16,7 @@ import * as path from "node:path";
 import { Type } from "typebox";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { defineTool, isToolCallEventType, type AgentToolResult, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { loadConfig, standingCovers, type PiKitConfig } from "./config.ts";
+import { loadConfig, standingCovers, type LoadedConfig, type PiKitConfig, type SessionTitleConfig } from "./config.ts";
 import { classifyCommand } from "./classify.ts";
 import { ALL_ACTIONS, actionOfShape, foldEntry, isApprovalAction, refuseCovered, type ApprovalAction } from "./approvals.ts";
 import { commitDisclosure, commitMessage, identityFrom } from "./identity.ts";
@@ -78,12 +78,13 @@ function fenceOff(pi: ExtensionAPI, msg: string): void {
 }
 
 export default function (pi: ExtensionAPI) {
-	let cfg: PiKitConfig;
+	let loaded: LoadedConfig;
 	try {
-		cfg = loadConfig();
+		loaded = loadConfig();
 	} catch (e) {
 		return fenceOff(pi, (e as Error).message);
 	}
+	const cfg = loaded.config;
 	let currentSid = ""; // for best-effort quit hygiene outside event contexts
 
 	const exec: ExecFn = (cmd, args, opts = {}) => pi.exec(cmd, args, opts);
@@ -793,16 +794,14 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.registerTool(postTool);
 	// --- session titles --------------------------------------------------------------------
-	// One background model call per interactive session names it from its first
-	// user prompt, so /resume lists a title instead of a pasted paragraph. The
-	// model is the configured one (sessionTitle.model, required at load); the call
-	// is fired, never awaited by the run; it runs once per session id per process
-	// and never overwrites a name — checked at trigger and again at set time, a
-	// name set by hand while the call is in flight aborts it.
+	// One background call per interactive session names it from its first user prompt, with the configured model or none
+	// (resolved at session start — a bad pin turns the titler off); a name set by hand wins, checked at trigger and at set time.
 
 	/** The one in-flight call — `session_shutdown` and a hand-set name abort through its controller. */
 	let inflight: { sid: string; controller: AbortController } | null = null;
 	const attempted = new Set<string>();
+	let titler: SessionTitleConfig | null = cfg.sessionTitle;
+	let titleModel: Model<Api> | null = null;
 
 	const notify = (ctx: ExtensionContext, reason: string): void => {
 		try {
@@ -812,8 +811,22 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
-	/** The background call: resolve the model, ask, sanitize, set — every failure is one warning naming the fix. */
-	async function title(sid: string, prompt: string, controller: AbortController, ctx: ExtensionContext): Promise<void> {
+	pi.on("session_start", (_event, ctx) => {
+		// A soft section's config error is a startup warning, never a fence — the gates read none of these sections.
+		if (ctx.hasUI) for (const w of loaded.warnings) ctx.ui.notify(F.sectionOffNotice(w.section, w.message), "warning");
+		titleModel = null;
+		if (titler === null) return;
+		const pick = resolveTitleModel<Model<Api>>("sessionTitle", titler, (m) => ctx.modelRegistry.hasConfiguredAuth(m), (p, id) => ctx.modelRegistry.find(p, id));
+		if (pick.ok) {
+			titleModel = pick.model;
+			return;
+		}
+		titler = null;
+		if (ctx.hasUI) ctx.ui.notify(F.sectionOffNotice("sessionTitle", pick.reason), "warning");
+	});
+
+	/** The background call: ask, sanitize, set — every failure is one warning naming the fix. */
+	async function title(sid: string, prompt: string, controller: AbortController, ctx: ExtensionContext, section: SessionTitleConfig, model: Model<Api>): Promise<void> {
 		// Claims the call's result slot: false once it stopped being the in-flight call of the current session
 		// (shutdown or a hand-set name cleared the handle) — then its outcome is nobody's to report.
 		const settle = (): boolean => {
@@ -822,18 +835,13 @@ export default function (pi: ExtensionAPI) {
 			return true;
 		};
 
-		const pick = resolveTitleModel<Model<Api>>(cfg.sessionTitle, (m) => ctx.modelRegistry.hasConfiguredAuth(m), (p, id) => ctx.modelRegistry.find(p, id));
-		if (!pick.ok) {
-			if (settle()) notify(ctx, pick.reason);
-			return;
-		}
-		const name = `${pick.model.provider}/${pick.model.id}`;
-		const req = titleRequest(cfg.sessionTitle, prompt);
-		const timer = setTimeout(() => controller.abort(), cfg.sessionTitle.timeoutMs);
+		const name = `${model.provider}/${model.id}`;
+		const req = titleRequest(section, prompt);
+		const timer = setTimeout(() => controller.abort(), section.timeoutMs);
 		timer.unref();
 		let result;
 		try {
-			result = await ctx.modelRegistry.streamSimple(pick.model, req, { signal: controller.signal, reasoning: "minimal", maxTokens: req.maxTokens, cacheRetention: "none" }).result();
+			result = await ctx.modelRegistry.streamSimple(model, req, { signal: controller.signal, reasoning: "minimal", maxTokens: req.maxTokens, cacheRetention: "none" }).result();
 		} catch (e) {
 			clearTimeout(timer);
 			if (settle()) notify(ctx, `the title model (${name}) threw — ${(e as Error).message}`);
@@ -843,7 +851,7 @@ export default function (pi: ExtensionAPI) {
 		if (!settle()) return;
 		// Live and aborted can only be the deadline: every other abort cleared the handle first.
 		if (result.stopReason === "aborted") {
-			notify(ctx, `the title model (${name}) did not answer within ${cfg.sessionTitle.timeoutMs} ms — raise sessionTitle.timeoutMs or pin a faster model`);
+			notify(ctx, `the title model (${name}) did not answer within ${section.timeoutMs} ms — raise sessionTitle.timeoutMs or pin a faster model`);
 			return;
 		}
 		if (result.stopReason === "error") {
@@ -854,7 +862,7 @@ export default function (pi: ExtensionAPI) {
 			.filter((c): c is { type: "text"; text: string } => c.type === "text")
 			.map((c) => c.text)
 			.join("\n");
-		const title = cleanTitle(text, cfg.sessionTitle.maxLength);
+		const title = cleanTitle(text, section.maxLength);
 		if (title === undefined) {
 			notify(ctx, `the title model (${name}) returned no usable title`);
 			return;
@@ -884,7 +892,7 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.on("before_agent_start", (event, ctx) => {
 		// Interactive sessions only (TUI and RPC) — print/JSON runs have nothing to browse back to.
-		if (event.messageType !== "user" || !ctx.hasUI) return;
+		if (event.messageType !== "user" || !ctx.hasUI || titler === null || titleModel === null) return;
 		const sid = ctx.sessionManager.getSessionId() ?? "";
 		if (sid === "" || attempted.has(sid) || pi.getSessionName() !== undefined) return;
 		// The prompt starting the run is persisted after this event — a fresh session has no user
@@ -894,6 +902,6 @@ export default function (pi: ExtensionAPI) {
 		attempted.add(sid);
 		const controller = new AbortController();
 		inflight = { sid, controller };
-		void title(sid, prompt, controller, ctx);
+		void title(sid, prompt, controller, ctx, titler, titleModel);
 	});
 }
