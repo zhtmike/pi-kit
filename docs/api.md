@@ -308,13 +308,17 @@ GitHub states — accepting or rejecting a PR remains a human action.
   threads) and opens the thread as `[severity]`; `label` is a short finding
   id the summary text refers to (`C1`) — one token, unique across the
   review — rendered bold before the severity; `cites` is the finding's own
-  location when it is outside the diff — one string; several locations
-  comma-separated in it — rendered between the severity and the ask.
+  location when it is outside the diff — one string of `path` or
+  `path:line` locations, several comma-separated (any other spelling
+  refuses); each renders as a link to its file at the PR head, between
+  the severity and the ask.
   The posted summary is the verdict line, the text, and the
   disclosure footer (`AI assistance (<agent>, <model>) was used for this
   review.`); each posted thread body is `**label** [severity] cites — ask —
   fact`, each optional part dropped when absent (the API anchors; a cite is
-  the one location that rides the body — GitHub threads diffed lines
+  the one location that rides the body — linked under the PR's head sha
+  and page, read from the pulls endpoint before the ask when a thread
+  cites — GitHub threads diffed lines
   only, so a finding elsewhere anchors on the nearest diffed line and
   passes `cites`; before the approval dialog, only when there are
   threads, every anchor is checked against the PR's diff — the files
@@ -335,12 +339,19 @@ GitHub states — accepting or rejecting a PR remains a human action.
   `<sub>AI-assisted reply — <agent> (<model>)</sub>` marker is appended (a
   standalone comment carries the tool's disclosure).
 - kind `reply`: `number`, `inReplyTo` (a review-comment id), `verdict`
-  (`addressed`/`skipped`), `quote`, `answers`, `commit` (required for
-  addressed), `reason` (required for skipped), `verification` — composes
+  (`addressed`/`skipped`), `quote`, `answers` (what changed and where —
+  the opener owns the commit reference: an `answers` or `verification`
+  naming the addressed commit again refuses), `commit` (required for
+  addressed — the commit's hex sha, short or full; any other spelling
+  refuses), `reason` (required for skipped), `verification` — composes
   the reply: the quote as a `>` blockquote (survives collapsed threads),
-  `Addressed in \`<commit>\`:` / `Skipped, with reasoning:`, answers and
-  verification as bullets, the marker. Lands in the thread it answers —
-  never as a top-level comment.
+  `Addressed in [\`<first 7>\`](<the commit's page>):` / `Skipped, with
+  reasoning:`, answers and verification as bullets, the marker. Before
+  the ask, the tool resolves the sha through the target repo's commits
+  endpoint for the link target — GitHub's canonical full-sha page — and
+  the lookup verifies the commit exists there; an unresolvable sha
+  refuses naming the repo.
+  Lands in the thread it answers — never as a top-level comment.
 - kind `pr`: create (`title`, `body`, optional `base`/`head` — `owner:branch`
   for fork PRs; defaults: the remote HEAD branch / the current branch) or
   edit (`number` plus `title` and/or `body` — the body-sync flow). The draft

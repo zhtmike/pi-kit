@@ -26,6 +26,7 @@ import {
 	postLaneReason,
 	postAnchorOutsideDiffReason,
 	postAnchorDeletedReason,
+	postCommitUnresolvedReason,
 	postGhFailedReason,
 	postRepoUnresolvedReason,
 	postThreadAnchors,
@@ -197,6 +198,23 @@ t("post's thread list names each moved anchor; the gh failure keeps GitHub's bod
 	assert.equal(serverError.length, 2);
 	assert.equal(serverError[1], "GitHub: Validation Failed — comments[data][line]: invalid");
 	assert.equal(postGhFailedReason("POST", "repos/o/r/pulls", 1, "", "raw failure text", 2), "gh api POST repos/o/r/pulls failed (exit 1): raw failure text");
+});
+
+t("post's commit lookup refusal names the sha, the target, gh's status, and GitHub's body", () => {
+	const r = postCommitUnresolvedReason(
+		"2b00f65",
+		"verl-project/verl-rsi#39",
+		1,
+		"gh: No commit found for SHA: 2b00f65 (HTTP 422)\n",
+		'{"message":"No commit found for SHA: 2b00f65","status":"422"}',
+	);
+	const lines = r.split("\n");
+	assert.equal(lines.length, 3);
+	assert.equal(lines[0], "commit '2b00f65' did not resolve under verl-project/verl-rsi#39 (gh api exit 1): gh: No commit found for SHA: 2b00f65 (HTTP 422)");
+	assert.equal(lines[1], "GitHub: No commit found for SHA: 2b00f65");
+	assert.match(lines[2], /^An addressed reply links the commit as it exists in the target repo; pass its sha there \(git rev-parse <short>/);
+	// a stdout-only failure still shows its line; no GitHub body, no body line
+	assert.equal(postCommitUnresolvedReason("abc", "o/r#1", 1, "", "raw failure text").split("\n").length, 2);
 });
 
 t("the titler's failure notice carries the reason whole — the reason names the fix", () => {

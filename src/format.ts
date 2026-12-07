@@ -257,6 +257,15 @@ export function postRepoUnresolvedReason(): string {
 	return "could not resolve the target repo — pass repo ('owner/name'); a fork checkout's own remote names the fork, and cross-repo posts (fork→upstream) always name the target";
 }
 
+/** post's commit lookup refusal (kind reply, before the approval dialog) — the addressed commit did not resolve under the target. */
+export function postCommitUnresolvedReason(commit: string, target: string, exitCode: number, stderr: string, stdout: string): string {
+	const parts = [`commit '${commit}' did not resolve under ${target} (gh api exit ${exitCode}): ${(stderr.trim() || stdout.trim()).slice(0, 300)}`];
+	const body = githubErrorMessage(stdout);
+	if (body !== undefined) parts.push(`GitHub: ${body.slice(0, 500)}`);
+	parts.push("An addressed reply links the commit as it exists in the target repo; pass its sha there (git rev-parse <short> in a checkout that has it gives the full one).");
+	return parts.join("\n");
+}
+
 /** post's PR-body refusal — draft is the composer that guarantees the disclosure. */
 export function postPrNoAssistanceReason(): string {
 	return "the PR body carries no AI-assistance section — draft composes and checks it; run draft (it appends or requires the section), then post the checked body";

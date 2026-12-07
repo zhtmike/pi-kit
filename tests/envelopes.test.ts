@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { commentText, replyText, summaryText, SUMMARY_VERDICTS, checkDraft, templateHeadings, parseRemoteUrl, isGithubHost, readTemplate } from "../src/envelopes.ts";
+import { commentText, replyText, summaryText, SUMMARY_VERDICTS, checkDraft, templateHeadings, parseRemoteUrl, isGithubHost, readTemplate, parseCites } from "../src/envelopes.ts";
 import { identityFrom, trailerLines, replyMarker, summaryFooter } from "../src/identity.ts";
 
 let failures = 0;
@@ -21,19 +21,42 @@ const bareId = identityFrom("pi", { id: "glm-5.3" });
 const noModel = identityFrom("pi", undefined);
 
 // --- comment ------------------------------------------------------------------------------
-t("comment: [severity], then ask — fact; label bold before, cite between", () => {
+const blobBase = "https://github.com/verl-project/verl-omni/blob/2b00f65bcc79f6d434daeba7dfb6e3b549d94994/";
+t("comment: [severity], then ask — fact; label bold before, cite between as a link to its file", () => {
 	assert.equal(commentText({ severity: "minor", ask: "Drop the fallback" }), "[minor] Drop the fallback");
 	assert.equal(commentText({ severity: "blocking", ask: "Drop the fallback", fact: "src/b.ts:10 does the same check" }), "[blocking] Drop the fallback — src/b.ts:10 does the same check");
 	assert.equal(commentText({ severity: "minor", ask: "Drop it", fact: "  " }), "[minor] Drop it");
 	assert.equal(commentText({ severity: "minor", label: "C1", ask: "Drop the fallback" }), "**C1** [minor] Drop the fallback");
-	assert.equal(commentText({ severity: "minor", cites: "docs/x.rst:104", ask: "Add the block" }), "[minor] docs/x.rst:104 — Add the block");
-	assert.equal(commentText({ severity: "blocking", label: " C4 ", cites: "docs/x.rst:104", ask: "Add the block", fact: "every other scorer is listed" }), "**C4** [blocking] docs/x.rst:104 — Add the block — every other scorer is listed");
+	assert.equal(commentText({ severity: "minor", cites: "docs/x.rst:104", blobBase, ask: "Add the block" }), `[minor] [\`docs/x.rst:104\`](${blobBase}docs/x.rst#L104) — Add the block`);
+	assert.equal(
+		commentText({ severity: "blocking", label: " C4 ", cites: "docs/x.rst:104", blobBase, ask: "Add the block", fact: "every other scorer is listed" }),
+		`**C4** [blocking] [\`docs/x.rst:104\`](${blobBase}docs/x.rst#L104) — Add the block — every other scorer is listed`,
+	);
+	// several locations, a file without a line, a path with parentheses, surrounding spaces
+	assert.equal(
+		commentText({ severity: "minor", cites: " README.md, docs/guide(new).rst:7 ,src/a.ts:1", blobBase, ask: "Add" }),
+		`[minor] [\`README.md\`](${blobBase}README.md), [\`docs/guide(new).rst:7\`](${blobBase}docs/guide%28new%29.rst#L7), [\`src/a.ts:1\`](${blobBase}src/a.ts#L1) — Add`,
+	);
+	// a cite without the blob prefix never posts as plain text
+	assert.throws(() => commentText({ severity: "minor", cites: "docs/x.rst:104", ask: "Add the block" }), /pass blobBase/);
+});
+t("parseCites: path or path:line, several comma-separated; anything else names the part", () => {
+	assert.deepEqual(parseCites("a.md"), [{ path: "a.md" }]);
+	assert.deepEqual(parseCites("a.md:12, b/c.ts:3"), [{ path: "a.md", line: 12 }, { path: "b/c.ts", line: 3 }]);
+	assert.throws(() => parseCites("a.md:0"), /cite part 1 'a.md:0' is not a location — lines are 1-based/);
+	assert.throws(() => parseCites("a.md, see the docs"), /cite part 2 'see the docs' is not a location — a path has no spaces/);
+	assert.throws(() => parseCites("a.md,,b.md"), /cite part 2 '' is not a location — an empty part is no location/);
+	assert.throws(() => parseCites(":7"), /cite part 1 ':7' is not a location — no path before the line/);
+	assert.deepEqual(parseCites("src/x:y.ts:3"), [{ path: "src/x:y.ts", line: 3 }]); // the last :digits is the line
+	assert.throws(() => parseCites("a\`b.md"), /cite part 1 'a`b.md' is not a location — a path has no backticks/);
+	assert.deepEqual(parseCites("a&amp;b.md:2"), [{ path: "a&amp;b.md", line: 2 }]);
 });
 
 // --- reply --------------------------------------------------------------------------------
-t("reply opens with the > quote, answers below the verdict opener, marker small", () => {
-	const text = replyText({ verdict: "addressed", quote: "the null check on parseRecord", answers: "the check moved to the caller", commit: "abc1234", verification: "npm test green" }, id);
-	assert.match(text, /^> the null check on parseRecord$\n\nAddressed in `abc1234`:/m);
+const commitUrl = "https://github.com/verl-project/verl-rsi/commit/2b00f65bcc79f6d434daeba7dfb6e3b549d94994";
+t("reply opens with the > quote, answers below the linked verdict opener, marker small", () => {
+	const text = replyText({ verdict: "addressed", quote: "the null check on parseRecord", answers: "the check moved to the caller", commit: "abc1234", commitUrl, verification: "npm test green" }, id);
+	assert.match(text, /^> the null check on parseRecord$\n\nAddressed in \[`abc1234`\]\(https:\/\/github\.com\/verl-project\/verl-rsi\/commit\/2b00f65bcc79f6d434daeba7dfb6e3b549d94994\):$/m);
 	assert.match(text, /- Answers: the check moved to the caller/);
 	assert.match(text, /- Verification: npm test green/);
 	assert.match(text, /<sub>AI-assisted reply — pi \(glm-5\.3\)<\/sub>$/m);
@@ -43,18 +66,24 @@ t("reply skipped opens 'Skipped, with reasoning:' and requires a reason", () => 
 	assert.match(text, /^Skipped, with reasoning:$/m);
 	assert.match(text, /- Reason: either shape is defensible/);
 	assert.throws(() => replyText({ verdict: "skipped", quote: "x" }, id), /reason/);
-	assert.throws(() => replyText({ verdict: "addressed", commit: "abc" } as any, id), /quote/);
+	assert.throws(() => replyText({ verdict: "addressed", commit: "abc", commitUrl } as any, id), /quote/);
 });
-t("reply addressed without a commit refuses", () => {
+t("reply addressed without a commit, or without its page, refuses", () => {
 	assert.throws(() => replyText({ verdict: "addressed", quote: "x" }, id), /commit/);
+	assert.throws(() => replyText({ verdict: "addressed", quote: "x", commit: "abc" }, id), /commitUrl/);
+});
+t("reply's commit label is the sha's first seven characters, lowercased, whatever was passed", () => {
+	const opener = (commit: string) => replyText({ verdict: "addressed", quote: "x", commit, commitUrl }, id).match(/^Addressed in .*$/m)![0];
+	assert.equal(opener("2b00f65"), `Addressed in [\`2b00f65\`](${commitUrl}):`);
+	assert.equal(opener("2B00F65BCC79F6D434DAEBA7DFB6E3B549D94994"), `Addressed in [\`2b00f65\`](${commitUrl}):`);
 });
 t("reply: each reply ends with its own marker — a quoted marker never suppresses it, an identical trailing one does", () => {
-	const once = replyText({ verdict: "addressed", quote: "x", commit: "abc" }, id);
-	const twice = replyText({ verdict: "addressed", quote: once, commit: "abc" }, id);
+	const once = replyText({ verdict: "addressed", quote: "x", commit: "abc", commitUrl }, id);
+	const twice = replyText({ verdict: "addressed", quote: once, commit: "abc", commitUrl }, id);
 	assert.equal(twice.split("AI-assisted reply").length - 1, 2); // the quoted reply's + its own
 	assert.ok(twice.trimEnd().endsWith(replyMarker(id)));
-	const raw = `Addressed in \`abc\`:\n- Answers: y\n\n${replyMarker(id)}`;
-	assert.equal(replyText({ verdict: "addressed", quote: "x", answers: raw, commit: "abc" }, id).split("AI-assisted reply").length - 1, 1); // mid-text marker, own appended
+	const raw = `Addressed in [\`abc\`](${commitUrl}):\n- Answers: y\n\n${replyMarker(id)}`;
+	assert.equal(replyText({ verdict: "addressed", quote: "x", answers: raw, commit: "abc", commitUrl }, id).split("AI-assisted reply").length - 1, 1); // mid-text marker, own appended
 });
 t("marker drops the model parenthetical when unverifiable; small-print wrap always", () => {
 	assert.equal(replyMarker(bareId), "<sub>AI-assisted reply — pi (glm-5.3)</sub>");

@@ -7,7 +7,7 @@
  * refuse-tier in the bash floor, user-only). Pure: no host imports.
  */
 
-import { appendMarker, commentText, replyText, summaryText, templateHeadings, type SummaryVerdict } from "./envelopes.ts";
+import { appendMarker, commentText, parseCites, replyText, summaryText, templateHeadings, type SummaryVerdict } from "./envelopes.ts";
 import { ASSISTANCE_HEADING_RE, disclosureLine, type Identity } from "./identity.ts";
 
 export type PostKind = "review" | "comment" | "reply" | "pr";
@@ -22,7 +22,7 @@ export interface PostComment {
 	severity: CommentSeverity;
 	/** A short finding id the summary text refers to (C1, R3) — one token, unique across the review. */
 	label?: string;
-	/** The finding's own location when it is outside the diff (path:line, a file; several as one comma-separated string) — rendered before the ask. */
+	/** The finding's own location when it is outside the diff (path:line, a file; several as one comma-separated string) — each linked to its file at the PR head, rendered before the ask. */
 	cites?: string;
 	ask: string;
 	fact?: string;
@@ -48,8 +48,12 @@ export interface PostParams {
 	quote?: string;
 	/** kind reply: the reply's own answer. */
 	answers?: string;
-	/** kind reply (addressed): the commit that addressed it. */
+	/** kind reply (addressed): the commit that addressed it — its hex sha, short or full. */
 	commit?: string;
+	/** Tool-set, never a schema param: the addressed commit's page under the target repo (the commits endpoint's html_url). */
+	commitUrl?: string;
+	/** Tool-set, never a schema param: `https://<host>/<owner>/<name>/blob/<head sha>/` — the prefix the review threads' cites link under. */
+	blobBase?: string;
 	/** kind reply: the verification behind the answer. */
 	verification?: string;
 	/** kind reply (skipped): why it was skipped. */
@@ -69,6 +73,29 @@ export interface PostRequest {
 }
 
 const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
+/** A commit sha as the commits endpoint takes it: hex, a short prefix (7+) or the full 40. */
+const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/i;
+/** The commit page the lookup returns — `<host>/<owner>/<name>/commit/<full sha>`; the reply's link target. */
+const COMMIT_URL_RE = /^https?:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/commit\/[0-9a-f]{40}$/;
+/** The PR's head sha and the target repo's page — what a cite's blob prefix is built from. */
+export interface PullRef {
+	head: string;
+	base: string;
+}
+
+/** `gh api repos/<o>/<r>/pulls/<n> --jq '{head: .head.sha, base: .base.repo.html_url}'` — the head sha and the repo page; anything else names itself. */
+export function parsePullRef(stdout: string): PullRef {
+	let v: Partial<PullRef>;
+	try {
+		v = JSON.parse(stdout);
+	} catch (e) {
+		throw new Error(`the pulls endpoint returned no head and base: ${stdout.trim().slice(0, 200) || "(empty output)"}`, { cause: e });
+	}
+	if (!/^[0-9a-f]{40}$/.test(String(v.head)) || !/^https?:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+$/.test(String(v.base))) {
+		throw new Error(`the pulls endpoint returned no head and base: ${stdout.trim().slice(0, 200)} — the cites link under the PR head; re-run post`);
+	}
+	return { head: String(v.head), base: String(v.base) };
+}
 
 /** Kind-scope validation errors — requireds, cross-kind params, value forms; each names the param and the kind. The tool owns every disclosure: a review text or comment body carrying its own refuses. Reply's field requireds (commit/reason) fire at compose time in replyText, before the dialog. */
 export function validatePost(p: PostParams): string[] {
@@ -104,7 +131,16 @@ export function validatePost(p: PostParams): string[] {
 				if (first === undefined) firstWithLabel.set(label, where);
 				else errs.push(`label '${label}' names two threads ('${first}', '${where}') — each thread gets its own`);
 			}
-			if (c.cites !== undefined) need(c.cites.trim() !== "", `comment on '${where}' has an empty cites — drop the param or pass a location (path:line, a file; several locations as one comma-separated string)`);
+			if (c.cites !== undefined) {
+				need(c.cites.trim() !== "", `comment on '${where}' has an empty cites — drop the param or pass a location (path:line, a file; several locations as one comma-separated string)`);
+				if (c.cites.trim() !== "") {
+					try {
+						parseCites(c.cites);
+					} catch (e) {
+						errs.push(`comment on '${where}' — ${(e as Error).message}`);
+					}
+				}
+			}
 		}
 		if (p.verdict === "clean") need(comments.length === 0, "verdict 'clean' means no findings — drop comments or pick minor or blocking");
 		if (p.verdict === "minor") {
@@ -128,7 +164,29 @@ export function validatePost(p: PostParams): string[] {
 		need(p.verdict !== undefined, "kind 'reply' requires verdict — one of: addressed, skipped");
 		need(p.verdict === undefined || ["addressed", "skipped"].includes(p.verdict), `verdict '${p.verdict}' does not serve kind 'reply' — pick addressed or skipped (clean/minor/blocking serve kind 'review')`);
 		need(p.body === undefined, "kind 'reply' composes its body from quote/answers — pass those, not body");
+		if (p.commit !== undefined) {
+			need(COMMIT_SHA_RE.test(p.commit), `commit '${p.commit}' is not a sha — pass the commit's hex sha (7–40 characters; git rev-parse <short> gives the full one)`);
+		}
+		// The opener owns the commit reference and links it; the bullets carry substance — one that
+		// names the same commit again (either spelling, either prefix length) refuses.
+		if (p.verdict === "addressed" && p.commit !== undefined && COMMIT_SHA_RE.test(p.commit)) {
+			const commit = p.commit.toLowerCase();
+			const restates = (text: string): boolean =>
+				(text.match(/[0-9a-f]{7,40}/gi) ?? []).some((tok) => {
+					const t = tok.toLowerCase();
+					return t.startsWith(commit) || commit.startsWith(t);
+				});
+			for (const field of ["answers", "verification"] as const) {
+				const text = p[field];
+				if (text !== undefined) {
+					const holds = field === "answers" ? "what changed" : "how it was checked";
+					need(!restates(text), `kind 'reply' ${field} restates the commit the opener names ('${p.commit}') — the opener carries it; ${field} holds ${holds}`);
+				}
+			}
+		}
 	}
+	need(p.commitUrl === undefined, "commitUrl is the tool's — pass commit (the sha) and the tool resolves the link");
+	need(p.blobBase === undefined, "blobBase is the tool's — pass cites (path or path:line) and the tool resolves the links");
 	need(p.inReplyTo === undefined || p.kind === "reply", "inReplyTo serves kind 'reply' only");
 	const replyParams = [p.quote, p.answers, p.commit, p.verification, p.reason];
 	if (p.kind !== "reply" && replyParams.some((v) => v !== undefined)) {
@@ -253,6 +311,15 @@ export function settleAnchors(comments: PostComment[], files: DiffedFile[]): Set
 	return settled;
 }
 
+/** The commits endpoint's `html_url` as `gh api --jq .html_url` prints it — one commit page; anything else names itself. */
+export function parseCommitUrl(stdout: string, commit: string): string {
+	const url = stdout.trim();
+	if (!COMMIT_URL_RE.test(url)) {
+		throw new Error(`the commits endpoint returned no page for '${commit}': ${url.slice(0, 200) || "(empty output)"} — the addressed reply links that page; re-run post`);
+	}
+	return url;
+}
+
 /** GitHub's 4xx body — gh prints it to stdout before its status line — as one line: the message, then each error's `field: code` (its own message when it names neither); undefined when stdout is not that body. */
 export function githubErrorMessage(stdout: string): string | undefined {
 	const s = stdout.trim();
@@ -292,8 +359,8 @@ export function postRequest(p: PostParams, repo: { owner: string; name: string }
 				payload: {
 					event: "COMMENT",
 					body: summaryText(p.verdict as SummaryVerdict, p.text!, id),
-					// the API anchors the thread; `file:line:` stays presentation, not payload — cites is the one location that rides the body
-					comments: (p.comments ?? []).map((c) => ({ path: c.file, line: c.line, body: commentText(c) })),
+					// the API anchors the thread; `file:line:` stays presentation, not payload — cites is the one location that rides the body, linked
+					comments: (p.comments ?? []).map((c) => ({ path: c.file, line: c.line, body: commentText({ ...c, blobBase: p.blobBase }) })),
 				},
 			};
 		case "comment":
@@ -304,7 +371,7 @@ export function postRequest(p: PostParams, repo: { owner: string; name: string }
 				path: `${base}/pulls/${p.number}/comments/${p.inReplyTo}/replies`,
 				payload: {
 					body: replyText(
-						{ verdict: p.verdict as "addressed" | "skipped", quote: p.quote ?? "", answers: p.answers, commit: p.commit, verification: p.verification, reason: p.reason },
+						{ verdict: p.verdict as "addressed" | "skipped", quote: p.quote ?? "", answers: p.answers, commit: p.commit, commitUrl: p.commitUrl, verification: p.verification, reason: p.reason },
 						id,
 					),
 				},
