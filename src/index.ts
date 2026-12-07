@@ -36,7 +36,7 @@ import {
 	type ExecFn,
 } from "./githelp.ts";
 import { checkDraft, isGithubHost, parseRemoteUrl, readTemplate } from "./envelopes.ts";
-import { anchorsOutsideDiff, checkPrBody, parseDiffedFiles, postRequest, settleAnchors, validatePost, type AnchorMove, type PostComment, type PostParams } from "./post.ts";
+import { anchorsOutsideDiff, checkPrBody, parseCommitUrl, parseDiffedFiles, parsePullRef, postRequest, settleAnchors, validatePost, type AnchorMove, type PostComment, type PostParams } from "./post.ts";
 import { setStatusPart, bindStatusSink } from "./status.ts";
 import { readStamp, stampPath, unlinkIfOurs } from "./stamp.ts";
 import { cleanTitle, firstUserPrompt, resolveTitleModel, titleRequest } from "./title.ts";
@@ -652,7 +652,7 @@ export default function (pi: ExtensionAPI) {
 						line: Type.Number({ description: "The line the thread anchors to (right side); outside the file's hunks it moves to the nearest diffed line", minimum: 1 }),
 						severity: stringEnum(["blocking", "minor"] as const, { description: "The finding's severity — the thread opens with it" }),
 						label: Type.Optional(Type.String({ description: "A short finding id the summary text refers to (C1, R3) — one token, unique across the review" })),
-						cites: Type.Optional(Type.String({ description: "The finding's own location when it is outside the diff, as one string (`path:line` or a file; several locations comma-separated in that string) — rendered before the ask" })),
+						cites: Type.Optional(Type.String({ description: "The finding's own location when it is outside the diff — `path:line` or a file, several comma-separated in one string; each links to its file at the PR head" })),
 						ask: Type.String({ description: "One imperative ask — the thread's body" }),
 						fact: Type.Optional(Type.String({ description: "At most one fact (a sibling path rides here)" })),
 					}),
@@ -662,8 +662,8 @@ export default function (pi: ExtensionAPI) {
 			body: Type.Optional(Type.String({ description: "kind comment/pr: the posted body, verbatim (kind review's prose is `text`; kind comment: no AI-assistance disclosure — the tool appends the marker)" })),
 			inReplyTo: Type.Optional(Type.Number({ description: "kind reply: the review-comment id answered (gh api GET repos/<o>/<r>/pulls/<n>/comments lists them)", minimum: 1 })),
 			quote: Type.Optional(Type.String({ description: "kind reply: the finding, request, or comment answered — rendered at the top as a > blockquote" })),
-			answers: Type.Optional(Type.String({ description: "kind reply: the reply's own answer, below the verdict opener" })),
-			commit: Type.Optional(Type.String({ description: "kind reply (addressed): the commit that addressed it" })),
+			answers: Type.Optional(Type.String({ description: "kind reply: the substance — what changed and where; the opener names the commit, so no restatement and no thanks" })),
+			commit: Type.Optional(Type.String({ description: "kind reply (addressed): the commit that addressed it — its hex sha, short or full (the reply links it)" })),
 			verification: Type.Optional(Type.String({ description: "kind reply: the verification behind the answer" })),
 			reason: Type.Optional(Type.String({ description: "kind reply (skipped): why it was skipped" })),
 			title: Type.Optional(Type.String({ description: "kind pr: the title" })),
@@ -697,6 +697,7 @@ export default function (pi: ExtensionAPI) {
 			// one on an undiffed line of a diffed file settles onto the nearest diffed line, citing the requested one.
 			let threads: PostComment[] = params.comments ?? [];
 			let moved: AnchorMove[] = [];
+			let blobBase: string | undefined;
 			if (params.kind === "review" && params.comments !== undefined && params.comments.length > 0) {
 				const filesPath = `repos/${owner}/${repoName}/pulls/${params.number}/files?per_page=100`;
 				const files = await pi.exec("gh", ["api", filesPath, "--paginate", "--jq", ".[] | {filename, patch}"], { timeout: 60_000 });
@@ -708,11 +709,31 @@ export default function (pi: ExtensionAPI) {
 				if (settled.unanchorable.length > 0) throw new Error(F.postAnchorDeletedReason(settled.unanchorable.map((c) => `${c.file}:${c.line}`)));
 				threads = settled.comments;
 				moved = settled.moved;
+				// A cite links its file at the PR head: the head sha and the target's page come from the PR itself,
+				// fetched only when a thread cites (a moved thread's cite included).
+				if (threads.some((c) => c.cites !== undefined)) {
+					const pullPath = `repos/${owner}/${repoName}/pulls/${params.number}`;
+					const pr = await pi.exec("gh", ["api", pullPath, "--jq", "{head: .head.sha, base: .base.repo.html_url}"], { timeout: 60_000 });
+					if (pr.code !== 0) throw new Error(F.postGhFailedReason("GET", pullPath, pr.code, pr.stderr, pr.stdout, 0));
+					const ref = parsePullRef(pr.stdout);
+					blobBase = `${ref.base}/blob/${ref.head}/`;
+				}
 			}
 
 			// kind pr: the draft envelope at the posting boundary (body checks run when a body posts) + create's head/base defaults.
 			const p: PostParams = { ...params };
-			if (params.kind === "review") p.comments = threads;
+			if (params.kind === "review") {
+				p.comments = threads;
+				p.blobBase = blobBase;
+			}
+			// The sha resolves under the target before the ask: the link carries GitHub's canonical full-sha page,
+			// and the lookup verifies the commit exists there. Without a commit, replyText refuses at compose time.
+			if (params.kind === "reply" && params.verdict === "addressed" && params.commit !== undefined) {
+				const commitPath = `repos/${owner}/${repoName}/commits/${params.commit.toLowerCase()}`;
+				const r = await pi.exec("gh", ["api", commitPath, "--jq", ".html_url"], { timeout: 60_000 });
+				if (r.code !== 0) throw new Error(F.postCommitUnresolvedReason(params.commit, target, r.code, r.stderr, r.stdout));
+				p.commitUrl = parseCommitUrl(r.stdout, params.commit);
+			}
 			if (params.kind === "pr") {
 				const treeRoot = await gitRootOf(exec, ctx.cwd ?? process.cwd());
 				if (params.body !== undefined) {

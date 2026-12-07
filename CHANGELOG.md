@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.11.3 — 2026-12-07
+
+Posted references link their destinations — an addressed reply's commit, a
+thread's cites — and a reply names its commit once.
+
+- **`Addressed in` now carries a working link.** The reply opener wrote
+  the sha in backticks — plain text on GitHub, which autolinks only a
+  bare full 40-character sha. The tool now resolves the sha (short or
+  full) through the target repo's commits endpoint before the approval
+  dialog and posts `Addressed in [`2b00f65`](…/commit/<full sha>):`.
+  The same lookup verifies the commit resolves under the target —
+  fork-network commits included; a sha no repo in the target's network
+  holds refuses naming the repo, instead of posting a link that 404s.
+  A `commit` that is not a hex sha refuses at validation.
+- **A thread's cites link their files.** A cite rode the thread body as
+  plain `path:line` text. Each location now posts as a link —
+  `[\`path:line\`](…/blob/<PR head sha>/path#Lline)` — several
+  comma-separated, each its own. Before the approval dialog, when
+  any thread cites, the tool reads the PR's head sha and page from the
+  pulls endpoint; a cite part that is neither `path` nor `path:line`
+  refuses at validation.
+- **A reply's answer no longer restates its commit.** Replies posted as
+  `Addressed in \`8fda69846\`:` followed by `- Answers: Thanks — fixed in
+  8fda69846. …` — the opener and the answer named the same commit, and
+  the answer opened with an acknowledgement instead of the substance.
+  The `answers` description now states the opener owns the commit
+  reference (what changed and where; no restatement, no thanks), and an
+  `answers` or `verification` naming the addressed commit again — either
+  spelling, either prefix length — refuses at validation.
+
 ## 0.11.2 — 2026-12-05
 
 The approval dialogs fit the terminal.

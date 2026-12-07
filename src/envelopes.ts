@@ -33,15 +33,57 @@ export interface ReplyInput {
 	answers?: string;
 	/** The commit that addressed it — required when verdict is `addressed`. */
 	commit?: string;
+	/** The commit's page under the target repo — required when verdict is `addressed`; the link the opener carries. */
+	commitUrl?: string;
 	verification?: string;
 	/** Why it was skipped — required when verdict is `skipped`. */
 	reason?: string;
+}
+
+/** A cite's location — `path`, or `path:line` (1-based). */
+export interface Cite {
+	path: string;
+	line?: number;
+}
+
+/** The locations a cite names — `path` or `path:line`, several comma-separated; a part that is neither refuses naming itself. */
+export function parseCites(cites: string): Cite[] {
+	return cites.split(",").map((raw, i) => {
+		const part = raw.trim();
+		const refuse = (why: string): never => {
+			throw new Error(`cite part ${i + 1} '${part}' is not a location — ${why}; pass \`path\` or \`path:line\`, several locations comma-separated`);
+		};
+		if (part === "") refuse("an empty part is no location");
+		const m = /^(.*?):(\d+)$/.exec(part);
+		const path = m === null ? part : m[1];
+		if (path === "") refuse("no path before the line");
+		if (/\s/.test(path)) refuse("a path has no spaces");
+		if (path.includes("`")) refuse("a path has no backticks — one would close the label's code span");
+		if (m !== null && !/^[1-9]\d*$/.test(m[2])) refuse("lines are 1-based");
+		return m === null ? { path } : { path, line: Number(m[2]) };
+	});
+}
+
+/** The location's page under a blob prefix — `(`, `)`, `#`, `?`, `&` are encoded too: `)` would close the markdown destination, `#`/`?` would end the URL's path, `&` would read as an entity. */
+export function blobUrl(blobBase: string, cite: Cite): string {
+	const path = encodeURI(cite.path).replace(/\(/g, "%28").replace(/\)/g, "%29").replace(/#/g, "%23").replace(/\?/g, "%3F").replace(/&/g, "%26");
+	return `${blobBase}${path}${cite.line === undefined ? "" : `#L${cite.line}`}`;
+}
+
+/** The cite as posted: each location a link to its file — `\`path:line\`` label, the page under the target. */
+export function citeText(cites: string, blobBase: string | undefined): string {
+	if (blobBase === undefined) throw new Error("a cite links its location — pass blobBase (the target repo's blob prefix at the PR head)");
+	return parseCites(cites)
+		.map((l) => `[\`${l.path}${l.line === undefined ? "" : `:${l.line}`}\`](${blobUrl(blobBase, l)})`)
+		.join(", ");
 }
 
 export interface CommentInput {
 	severity: string;
 	label?: string;
 	cites?: string;
+	/** `https://<host>/<owner>/<name>/blob/<head sha>/` — the prefix a cite links under; required when `cites` is present. */
+	blobBase?: string;
 	ask: string;
 	fact?: string;
 }
@@ -51,18 +93,27 @@ export function commentText(c: CommentInput): string {
 	const parts: string[] = [];
 	if (c.label !== undefined && c.label.trim() !== "") parts.push(`**${c.label.trim()}**`);
 	parts.push(`[${c.severity}]`);
-	if (c.cites !== undefined && c.cites.trim() !== "") parts.push(`${c.cites.trim()} —`);
+	if (c.cites !== undefined && c.cites.trim() !== "") parts.push(`${citeText(c.cites, c.blobBase)} —`);
 	parts.push(c.fact !== undefined && c.fact.trim() !== "" ? `${c.ask} — ${c.fact}` : c.ask);
 	return parts.join(" ");
 }
 
 export function replyText(r: ReplyInput, id: Identity): string {
+	let opener: string;
 	if (r.verdict === "addressed") {
 		if (r.commit === undefined || r.commit === "") {
 			throw new Error("an `addressed` reply names the commit that did it — pass `commit` (full or short sha)");
 		}
+		if (r.commitUrl === undefined || r.commitUrl === "") {
+			throw new Error("an `addressed` reply links the commit it names — pass `commitUrl` (the commit's page under the target repo)");
+		}
+		// GitHub autolinks a bare full sha only — a short sha, backticked or bare, stays plain text: the label
+		// is the short form, the target an explicit link.
+		opener = `Addressed in [\`${r.commit.toLowerCase().slice(0, 7)}\`](${r.commitUrl}):`;
 	} else if (r.reason === undefined || r.reason === "") {
 		throw new Error("a `skipped` reply names its reasoning — pass `reason`");
+	} else {
+		opener = "Skipped, with reasoning:";
 	}
 	if (r.quote === undefined || r.quote.trim() === "") {
 		throw new Error("a reply opens with what it answers — pass `quote` (the finding, request, or comment, rendered as a > blockquote)");
@@ -70,7 +121,7 @@ export function replyText(r: ReplyInput, id: Identity): string {
 	// The quoted original opens the reply (GitHub-native > that survives collapsed
 	// threads); the verdict and the answers land below it.
 	const lines = r.quote.trim().split("\n").map((l) => `> ${l}`.trimEnd());
-	lines.push("", r.verdict === "addressed" ? `Addressed in \`${r.commit}\`:` : "Skipped, with reasoning:");
+	lines.push("", opener);
 	if (r.answers !== undefined && r.answers.trim() !== "") lines.push(`- Answers: ${r.answers.trim()}`);
 	if (r.verification !== undefined && r.verification.trim() !== "") lines.push(`- Verification: ${r.verification.trim()}`);
 	if (r.verdict === "skipped" && r.reason !== undefined) lines.push(`- Reason: ${r.reason.trim()}`);

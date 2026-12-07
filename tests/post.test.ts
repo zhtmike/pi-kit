@@ -5,7 +5,9 @@ import {
 	anchorsOutsideDiff,
 	checkPrBody,
 	githubErrorMessage,
+	parseCommitUrl,
 	parseDiffedFiles,
+	parsePullRef,
 	postRequest,
 	rightSideLines,
 	settleAnchors,
@@ -292,27 +294,80 @@ t("review payload pins event COMMENT, composes the verdict line, thread bodies w
 		{ path: "src/a.py", line: 53, body: "[minor] Delete the dead branch — the producer always writes nested records" },
 		{ path: "src/b.py", line: 8, body: "[minor] Rename the helper" },
 	]);
-	// a finding outside the diff: the anchor is the diffed export line, the cite rides the body
-	const cited = postRequest(
-		review("t", {
-			comments: [
-				{ file: "verl_omni/utils/reward_score/scorers/__init__.py", line: 29, severity: "blocking", label: "C4", cites: "docs/api/reward.rst:104", ask: "Derive the contract from config", fact: "the rules prescribe it" },
-			],
-		}),
-		repo,
-		id,
-	);
-	assert.equal((cited.payload as any).comments[0].body, "**C4** [blocking] docs/api/reward.rst:104 — Derive the contract from config — the rules prescribe it");
+	// a finding outside the diff: the anchor is the diffed export line, the cite rides the body as a link under the PR head
+	const blobBase = "https://github.com/verl-project/verl-omni/blob/2b00f65bcc79f6d434daeba7dfb6e3b549d94994/";
+	const citing = review("t", {
+		comments: [
+			{ file: "verl_omni/utils/reward_score/scorers/__init__.py", line: 29, severity: "blocking", label: "C4", cites: "docs/api/reward.rst:104", ask: "Derive the contract from config", fact: "the rules prescribe it" },
+		],
+	});
+	const cited = postRequest({ ...citing, blobBase }, repo, id);
+	assert.equal((cited.payload as any).comments[0].body, `**C4** [blocking] [\`docs/api/reward.rst:104\`](${blobBase}docs/api/reward.rst#L104) — Derive the contract from config — the rules prescribe it`);
+	// no blob prefix resolved: a citing thread never posts plain text
+	assert.throws(() => postRequest(citing, repo, id), /pass blobBase/);
+	// paths carrying URL- or markdown-significant characters encode them; `&` must not read as an entity
+	const encoded = (cites: string) => (postRequest({ ...citing, blobBase, comments: [{ ...citing.comments![0], cites }] }, repo, id).payload as any).comments[0].body;
+	assert.equal(encoded("src/a#b?.ts:1"), `**C4** [blocking] [\`src/a#b?.ts:1\`](${blobBase}src/a%23b%3F.ts#L1) — Derive the contract from config — the rules prescribe it`);
+	assert.equal(encoded("a&amp;b.md:2"), `**C4** [blocking] [\`a&amp;b.md:2\`](${blobBase}a%26amp;b.md#L2) — Derive the contract from config — the rules prescribe it`);
 });
 
-t("reply payload composes the replyText shape — quote blockquote, verdict opener, marker", () => {
-	const req = postRequest({ kind: "reply", number: 882, inReplyTo: 99, verdict: "addressed", quote: "the null check on parseRecord", answers: "the check moved to the caller", commit: "abc1234", verification: "npm test green" }, repo, id);
+t("reply payload composes the replyText shape — quote blockquote, linked verdict opener, marker", () => {
+	const commitUrl = "https://github.com/verl-project/verl-omni/commit/abc1234567890abcdef1234567890abcdef12345678";
+	const req = postRequest({ kind: "reply", number: 882, inReplyTo: 99, verdict: "addressed", quote: "the null check on parseRecord", answers: "the check moved to the caller", commit: "abc1234", commitUrl, verification: "npm test green" }, repo, id);
 	assert.equal(req.method, "POST");
 	assert.equal(req.path, "repos/verl-project/verl-omni/pulls/882/comments/99/replies");
 	assert.match((req.payload as any).body, /^> the null check on parseRecord$/m);
-	assert.match((req.payload as any).body, /Addressed in `abc1234`:/);
+	assert.equal((req.payload as any).body.includes(`Addressed in [\`abc1234\`](${commitUrl}):`), true);
 	assert.match((req.payload as any).body, /<sub>AI-assisted reply — pi \(glm-5\.3\)<\/sub>$/);
 	assert.throws(() => postRequest({ kind: "reply", number: 1, inReplyTo: 9, verdict: "skipped", quote: "q", answers: "a" } as PostParams, repo, id), /reason/);
+	assert.throws(() => postRequest({ kind: "reply", number: 1, inReplyTo: 9, verdict: "addressed", quote: "q", commit: "abc1234" } as PostParams, repo, id), /commitUrl/);
+});
+
+t("an addressed commit is a sha (7–40 hex), commitUrl is the tool's, and the lookup's page parses or names itself", () => {
+	const base: PostParams = { kind: "reply", number: 882, inReplyTo: 1, verdict: "addressed", quote: "q" };
+	assert.deepEqual(validatePost({ ...base, commit: "2b00f65" }), []);
+	assert.deepEqual(validatePost({ ...base, commit: "2B00F65BCC79F6D434DAEBA7DFB6E3B549D94994" }), []);
+	assert.equal(validatePost({ ...base, commit: "main" })[0], "commit 'main' is not a sha — pass the commit's hex sha (7–40 characters; git rev-parse <short> gives the full one)");
+	assert.equal(validatePost({ ...base, commit: "2b00f6" }).length, 1); // six characters is no sha prefix
+	assert.equal(validatePost({ ...base, commit: "2b00f65", commitUrl: "https://github.com/x/y/commit/2b00f65" })[0], "commitUrl is the tool's — pass commit (the sha) and the tool resolves the link");
+	const page = "https://github.com/verl-project/verl-omni/commit/2b00f65bcc79f6d434daeba7dfb6e3b549d94994";
+	assert.equal(parseCommitUrl(`${page}\n`, "2b00f65"), page);
+	assert.equal(parseCommitUrl(page, "2b00f65"), page); // no trailing newline — still the page
+	assert.throws(() => parseCommitUrl('{"message":"No commit found for SHA: 2b00f65"}\n', "2b00f65"), /the commits endpoint returned no page for '2b00f65': \{"message"/);
+	assert.throws(() => parseCommitUrl("", "2b00f65"), /no page for '2b00f65': \(empty output\)/);
+	assert.throws(() => parseCommitUrl("https://github.com/verl-project/verl-omni/commit/2b00f65", "2b00f65"), /no page/); // a short-sha page is no page
+});
+
+t("an addressed reply's answers and verification never restate the commit the opener names — either spelling, either prefix length", () => {
+	const base: PostParams = { kind: "reply", number: 882, inReplyTo: 1, verdict: "addressed", quote: "q", commit: "8fda69846", answers: "`records()` now reads an empty mapping whenever the column falls short" };
+	assert.deepEqual(validatePost(base), []);
+	assert.equal(
+		validatePost({ ...base, answers: "Thanks — fixed in 8fda69846. `records()` now reads an empty mapping" })[0],
+		"kind 'reply' answers restates the commit the opener names ('8fda69846') — the opener carries it; answers holds what changed",
+	);
+	assert.equal(
+		validatePost({ ...base, verification: "833 passed on 8FDA69846" })[0],
+		"kind 'reply' verification restates the commit the opener names ('8fda69846') — the opener carries it; verification holds how it was checked",
+	);
+	assert.deepEqual(validatePost({ ...base, answers: "aea0d57d5 adds the column; the opener's commit moves the marker" }), []); // another commit is substance
+	assert.equal(validatePost({ ...base, commit: "8fda698", answers: "fixed in 8fda69846" }).length, 1); // a longer prefix of the same commit
+	assert.equal(validatePost({ ...base, commit: "8fda69846ab34c1d5f7e6b2c9d0a1b2c3d4e5f6", answers: "fixed in 8fda69846" }).length, 1); // the full sha, named short
+	assert.deepEqual(validatePost({ ...base, verdict: "skipped", reason: "r" }), []); // a skipped reply has no opener commit to restate
+});
+
+t("a cite is path or path:line per part, blobBase is the tool's, and the PR lookup's head and base parse or name themselves", () => {
+	const thread = { file: "src/a.py", line: 53, severity: "minor" as const, ask: "x" };
+	assert.deepEqual(validatePost(review("t", { comments: [{ ...thread, cites: "docs/x.rst:104, README.md" }] })), []);
+	assert.equal(
+		validatePost(review("t", { comments: [{ ...thread, cites: "docs/x.rst:104, see the docs" }] }))[0],
+		"comment on 'src/a.py:53' — cite part 2 'see the docs' is not a location — a path has no spaces; pass `path` or `path:line`, several locations comma-separated",
+	);
+	assert.equal(validatePost({ ...review("t"), blobBase: "https://github.com/x/y/blob/z/" })[0], "blobBase is the tool's — pass cites (path or path:line) and the tool resolves the links");
+	const head = "2b00f65bcc79f6d434daeba7dfb6e3b549d94994";
+	assert.deepEqual(parsePullRef(`{\n  "head": "${head}",\n  "base": "https://github.com/verl-project/verl-omni"\n}\n`), { head, base: "https://github.com/verl-project/verl-omni" });
+	assert.throws(() => parsePullRef(`{"head":"${head}"}\n`), /the pulls endpoint returned no head and base: \{"head":"2b00f65/);
+	assert.throws(() => parsePullRef(""), /no head and base: \(empty output\)/);
+	assert.throws(() => parsePullRef("not json"), /no head and base: not json/);
 });
 
 t("comment payload appends the marker; a body already carrying one refused at validation; empty refuses", () => {
