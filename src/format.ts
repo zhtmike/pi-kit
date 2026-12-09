@@ -13,9 +13,28 @@ import type { SoftSection } from "./config.ts";
 import { githubErrorMessage, type AnchorMove, type PostComment } from "./post.ts";
 import { trailerLines, type Identity } from "./identity.ts";
 import { clipLine } from "./util.ts";
+import {
+	CONTEXT_LINES,
+	FAILURE_LINES_CAP,
+	LOG_HINT_CAP,
+	LINE_CLIP_CHARS,
+	OUTPUT_CAP_BYTES,
+	TAIL_LINES,
+	buildPageUrl,
+	buildkiteCall,
+	didNotPass,
+	shortForm,
+	type JobRecord,
+	type JobsResult,
+	type LogResult,
+	type Outcome,
+	type RenderedLine,
+	type ViewSection,
+	type LogView,
+} from "./buildkite.ts";
 
 /** Wrap one chained next-step hint — appended to a result only when the step is real for the caller. */
-function nextHint(text: string): string {
+export function nextHint(text: string): string {
 	return `[next: ${text}]`;
 }
 
@@ -380,4 +399,295 @@ export function continueConfirmTitle(): string {
 export function continueConfirmBody(calls: string): string {
 	const lines = calls === "" ? [] : calls.split("\n");
 	return ["The last run stopped with these tool calls unanswered — interrupted mid-run, or cut at the output limit before they ran — so no result exists for them:", ...fitLines(lines, DIALOG_MAX_ROWS - 3), "", "Continuing tells the model they produced no result — it may run them again."].join("\n");
+}
+
+// --- buildkite ---------------------------------------------------------------------------------
+
+/** Stands in for a value the record does not carry. */
+const MISSING = "—";
+
+function fmtTime(iso: string | null): string {
+	return iso === null ? MISSING : iso.replace("T", " ").replace(/\.\d+Z$/, "Z");
+}
+
+/** `1h2m3s` / `2m3s` / `3s` between two ISO timestamps; null when either is missing or the span is negative. */
+function fmtDuration(from: string | null, to: string | null): string | null {
+	if (from === null || to === null) return null;
+	const ms = Date.parse(to) - Date.parse(from);
+	if (!Number.isFinite(ms) || ms < 0) return null;
+	const s = Math.round(ms / 1000);
+	const h = Math.floor(s / 3600);
+	const m = Math.floor((s % 3600) / 60);
+	const sec = s % 60;
+	return h > 0 ? `${h}h${m}m${sec}s` : m > 0 ? `${m}m${sec}s` : `${sec}s`;
+}
+
+/** A multi-line field as one line: whitespace collapsed, clipped, the lines left out counted. */
+function oneLine(text: string, maxChars: number): string {
+	const lines = text.split("\n");
+	const head = clipLine(lines[0] ?? "", maxChars);
+	return lines.length === 1 ? head : `${head} (+${lines.length - 1} more lines)`;
+}
+
+const exitText = (j: JobRecord): string => `exit ${j.exitStatus === null ? MISSING : j.exitStatus}`;
+
+/**
+ * The outcome in plain words; a job that errored before running carries its error text — the first line of it,
+ * once per distinct first line, later jobs referring to the first. The line is compared with the job's own id
+ * masked out, since Buildkite's agent-stack errors quote the job they name.
+ */
+function outcomeText(o: Outcome, j: JobRecord, seen?: Map<string, number>, number = 0): string {
+	switch (o.kind) {
+		case "passed":
+			return "passed";
+		case "failed":
+			return "failed";
+		case "soft-failed":
+			return "soft-failed (the build still passed)";
+		case "timed-out":
+			return "timed out";
+		case "canceled":
+			return "canceled";
+		case "never-ran":
+			return "never ran — an upstream job failed";
+		case "errored-before-running": {
+			if (j.stackErrorDetail === null) return "errored before running";
+			const key = j.stackErrorDetail.split("\n")[0]!.split(j.id).join("<id>");
+			const first = seen?.get(key);
+			if (first !== undefined) return `errored before running — the same error as job ${first}`;
+			seen?.set(key, number);
+			return `errored before running — ${oneLine(j.stackErrorDetail, 300)}`;
+		}
+		case "in-flight":
+			return `in flight (${o.state})`;
+		case "unknown":
+			return `unknown state ${o.state}`;
+	}
+}
+
+/** The job's timing: start → end (the finish, the timeout or the cancel), the duration in brackets. */
+function timingText(j: JobRecord): string {
+	if (j.startedAt === null) return "never started";
+	const end = j.finishedAt ?? j.timedOutAt ?? j.canceledAt;
+	const dur = fmtDuration(j.startedAt, end);
+	return `${fmtTime(j.startedAt)} → ${fmtTime(end)}${dur === null ? "" : ` (${dur})`}`;
+}
+
+/** The build's one line: short form, state, branch, commit, pull request, start and finish. */
+function buildLine(r: JobsResult): string {
+	const s = r.summary;
+	const dur = fmtDuration(s.startedAt, s.finishedAt);
+	return `${shortForm(r.target)} — ${[
+		`state ${s.state}`,
+		s.branch === null ? null : `branch ${s.branch}`,
+		s.commit === null ? null : `commit ${s.commit}`,
+		s.pullRequest === null ? null : `pull request ${s.pullRequest}`,
+		`started ${fmtTime(s.startedAt)}`,
+		`finished ${fmtTime(s.finishedAt)}${dur === null ? "" : ` (${dur})`}`,
+	]
+		.filter((x) => x !== null)
+		.join(" · ")}`;
+}
+
+const plural = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+const utf8 = new TextEncoder();
+const bytesOf = (s: string): number => utf8.encode(s).length;
+
+/** `jobs` — the build's line, a not-run build's reason, the counts, then every job that did not pass, in flight or unknown; the hint names the log calls. */
+export function buildkiteJobsBody(r: JobsResult): string {
+	const c = r.counts;
+	const lines: string[] = [];
+	if (c.unknown > 0) lines.push(`${c.unknown === 1 ? "1 job has an unrecognized state" : `${c.unknown} jobs have unrecognized states`} — listed below as unknown, never counted as passed or in flight`);
+	lines.push(buildLine(r));
+	if (r.summary.state === "not_run") lines.push(`the build did not run — ${r.summary.notRunReason ?? "Buildkite gave no reason"}`);
+	lines.push(`jobs, counted from the build's job records rather than Buildkite's summary: ${c.passed} passed · ${c.didNotPass} did not pass · ${c.inFlight} in flight · ${c.unknown} unknown · ${c.superseded} superseded attempts not listed`);
+	if (r.hasNextPage) lines.push("further pages of jobs exist and were not read — the paging parameter is unknown, so the counts and the list may be incomplete");
+	if (r.listed.length === 0) {
+		lines.push("every job passed — no job to list");
+	} else {
+		lines.push(`jobs that did not pass, are in flight or are unknown, in build order (${r.listed.length}):`);
+		const seen = new Map<string, number>();
+		let budget = OUTPUT_CAP_BYTES - bytesOf(lines.join("\n")) - 2048; // the hint's allowance
+		r.listed.forEach((l, i) => {
+			if (budget <= 0) return;
+			const j = l.record;
+			const line = `${i + 1}. ${j.name} — ${outcomeText(l.outcome, j, seen, i + 1)} · ${exitText(j)} · agent ${j.agentName ?? MISSING} · ${timingText(j)} · job ${j.id}`;
+			const cost = bytesOf(line) + 1;
+			if (cost > budget) {
+				lines.push(`… and ${r.listed.length - i} more listed jobs not shown — the output cap of ${OUTPUT_CAP_BYTES / 1024} kB was reached; the build page ${buildPageUrl(r.target)} lists them`);
+				budget = 0;
+				return;
+			}
+			lines.push(line);
+			budget -= cost;
+		});
+	}
+	const hint = buildkiteJobsHint(r);
+	return lines.join("\n") + (hint === null ? "" : `\n${nextHint(hint)}`);
+}
+
+/** `jobs`' next step: the default-view `log` call for each job that did not pass and started (at most LOG_HINT_CAP), the repeat call on a running build; none when nothing is left to read. */
+function buildkiteJobsHint(r: JobsResult): string | null {
+	const short = shortForm(r.target);
+	const parts: string[] = [];
+	const readable = r.listed.filter((l) => didNotPass(l.outcome) && l.record.startedAt !== null);
+	const notStarted = r.listed.filter((l) => didNotPass(l.outcome) && l.record.startedAt === null).length;
+	if (readable.length > 0) {
+		const calls = readable.slice(0, LOG_HINT_CAP).map((l) => buildkiteCall({ build: short, action: "log", job: l.record.id }));
+		parts.push(calls.join("; ") + (readable.length > LOG_HINT_CAP ? ` — and ${readable.length - LOG_HINT_CAP} more listed jobs have a log: the same call with their ids above or on the build page` : ""));
+	}
+	if (readable.length === 0 && notStarted > 0) {
+		parts.push(`none of the ${plural(notStarted, "listed job")} that did not pass started, so none has a log to read — the build page ${buildPageUrl(r.target)} shows Buildkite's own view`);
+	}
+	if (r.inFlight) parts.push(`${buildkiteCall({ build: short, action: "jobs" })} — the build is in flight (state ${r.summary.state}); call again to re-read`);
+	return parts.length === 0 ? null : parts.join("; ");
+}
+
+/** Cut at LINE_CLIP_CHARS code points without splitting a surrogate pair; `clipped` tells which. */
+function clipLogLine(text: string): { text: string; clipped: boolean } {
+	if (text.length <= LINE_CLIP_CHARS) return { text, clipped: false };
+	let cut = text.slice(0, LINE_CLIP_CHARS);
+	const last = cut.charCodeAt(cut.length - 1);
+	if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
+	return { text: `${cut}…`, clipped: true };
+}
+
+/** A section as printed: its title, its blocks, and the note that stands in for the title when nothing is left to print — a view that selected nothing says so. */
+interface TitledSection {
+	title: string;
+	blocks: RenderedLine[][];
+	note?: string;
+}
+
+/** A section's printed lines under its drop, in line order: a context line two kept blocks share prints once, and a line that is one block's context and the next block's selection prints selected. */
+function sectionLines(s: { blocks: RenderedLine[][] }, dropN: number): RenderedLine[] {
+	const byN = new Map<number, RenderedLine>();
+	for (const block of s.blocks.slice(dropN)) {
+		for (const l of block) {
+			const prev = byN.get(l.n);
+			if (prev === undefined || (l.selected && !prev.selected)) byN.set(l.n, l);
+		}
+	}
+	return [...byN.values()].sort((a, b) => a.n - b.n);
+}
+
+/** Every printed line across the sections — the clip count is taken over these. */
+function keptLines(sections: readonly { blocks: RenderedLine[][] }[], drop: readonly number[]): RenderedLine[] {
+	return sections.flatMap((s, k) => sectionLines(s, drop[k] ?? 0));
+}
+
+/** The sections as text under their titles, each line numbered to the widest number, selected lines marked `>`; a section with nothing to print shows its note alone. */
+function renderSections(sections: readonly TitledSection[], drop: readonly number[]): string {
+	const per = sections.map((s, k) => sectionLines(s, drop[k] ?? 0));
+	const width = String(Math.max(1, ...per.flat().map((l) => l.n))).length;
+	const lines: string[] = [];
+	sections.forEach((s, k) => {
+		const kept = per[k]!;
+		if (kept.length === 0) {
+			if (s.note !== undefined) lines.push(s.note);
+			return;
+		}
+		lines.push(`${s.title}:`);
+		for (const l of kept) lines.push(`${l.selected ? ">" : " "} ${String(l.n).padStart(width)}: ${clipLogLine(l.text).text}${l.repeat > 1 ? ` ×${l.repeat}` : ""}`);
+	});
+	return lines.join("\n");
+}
+
+/** How many of the kept lines the clip cuts. */
+const clippedCount = (kept: readonly RenderedLine[]): number => kept.filter((l) => l.text.length > LINE_CLIP_CHARS).length;
+
+/** The rule the default view applied, named by its classes — the excerpt reads as a heuristic; docs/api.md lists the words. */
+function viewText(v: LogView): string {
+	const collapse = `×N = repeated N times; lines differing only in numbers, quoted text or long hex runs count as one`;
+	switch (v.kind) {
+		case "failure":
+			return `failure-looking lines by heuristic — an uppercase verdict at a line's start or end, a Traceback or E-line, a raised exception name, an …Error: message, or a crash or timeout word; a passing verdict first disqualifies. Newest ${FAILURE_LINES_CAP} distinct (${collapse}), ${CONTEXT_LINES} line of context each; then the last ${TAIL_LINES} lines`;
+		case "match":
+			return `lines matching the regular expression "${v.pattern}" — the newest ${FAILURE_LINES_CAP} distinct (${collapse}), numbered`;
+		case "tail":
+			return `the last ${v.qualified} lines, numbered`;
+	}
+}
+
+function titledSections(v: LogView, drop: readonly number[], clipped: number): TitledSection[] {
+	const droppedByOutput = drop.reduce((a, b) => a + b, 0);
+	const cap = (dropped: number, byOutput: number): string => (dropped > 0 ? `, ${dropped} oldest dropped by the cap of ${FAILURE_LINES_CAP}` : "") + (byOutput > 0 ? `, ${byOutput} more dropped to fit the output cap of ${OUTPUT_CAP_BYTES / 1024} kB` : "");
+	const clip = clipped > 0 ? `; ${clipped} printed line${clipped === 1 ? "" : "s"} clipped at ${LINE_CLIP_CHARS} chars` : "";
+	const kept = v.distinct - v.droppedByCap;
+	switch (v.kind) {
+		case "failure": {
+			const tailCount = v.sections[1]?.blocks.reduce((n, b) => n + b.length, 0) ?? 0;
+			return [
+				{
+					title: `failure-looking lines — ${plural(kept, "distinct line")} of ${plural(v.qualified, "line")}${cap(v.droppedByCap, droppedByOutput)}${clip}`,
+					blocks: v.sections[0]!.blocks,
+					note: "no failure-looking line under the rule — the view is the tail alone",
+				},
+				{ title: `last ${tailCount} lines of the log${(drop[1] ?? 0) > 0 ? ` (${drop[1]} dropped to fit the output cap)` : ""}`, blocks: v.sections[1]!.blocks },
+			];
+		}
+		case "match":
+			return [
+				{
+					title: `matches of "${v.pattern}" — ${plural(kept, "distinct line")} of ${plural(v.qualified, "line")}${cap(v.droppedByCap, droppedByOutput)}${clip}`,
+					blocks: v.sections[0]!.blocks,
+					note: `no line matches "${v.pattern}"`,
+				},
+			];
+		case "tail":
+			return [{ title: `last ${v.qualified} lines of the log${(drop[0] ?? 0) > 0 ? ` — ${drop[0]} oldest dropped to fit the output cap of ${OUTPUT_CAP_BYTES / 1024} kB` : ""}${clip}`, blocks: v.sections[0]!.blocks }];
+	}
+}
+
+/** `log` — the job's header (name, id, outcome, command, agent, exit status, bytes, lines), the view applied, then the excerpt under the output cap. */
+export function buildkiteLogBody(r: LogResult): string {
+	const j = r.job.record;
+	const short = shortForm(r.target);
+	if (r.kind === "not-started") {
+		const head = `${short} · job ${j.name} · id ${j.id} — ${outcomeText(r.job.outcome, j)} · ${exitText(j)}`;
+		return `${head}\nthe job never started (started_at is null), so there is no log to read\n${nextHint(`${buildkiteCall({ build: short, action: "jobs" })} lists the build's jobs — this one has no log`)}`;
+	}
+	const lines: string[] = [
+		`${short} · job ${j.name} · id ${j.id} — ${outcomeText(r.job.outcome, j)} · ${exitText(j)} · agent ${j.agentName ?? MISSING} · ${timingText(j)}`,
+	];
+	if (j.command !== null) lines.push(`command: ${oneLine(j.command, 160)}`);
+	lines.push(`log: ${r.bytes.toLocaleString("en-US")} bytes · ${plural(r.lines.length, "line")} (a trailing empty line counted) · timestamps and escape sequences removed`);
+	if (r.hasNextPage) lines.push("further pages of jobs exist and were not read — the paging parameter is unknown");
+	const head = lines.join("\n");
+	const matchSkeleton = buildkiteCall({ build: short, action: "log", job: j.id, match: "<pattern>" });
+	const jobsCall = buildkiteCall({ build: short, action: "jobs" });
+	if (r.lines.length === 0) {
+		return `${head}\nthe log is empty — the job started but wrote nothing\n${nextHint(`${jobsCall} lists the build's other jobs`)}`;
+	}
+	const viewLine = `view: ${viewText(r.view)}`;
+	const budget = OUTPUT_CAP_BYTES - bytesOf(head) - bytesOf(viewLine) - 1024; // the hint's allowance
+	const drop = r.view.sections.map(() => 0);
+	const render = (d: readonly number[]): string => renderSections(titledSections(r.view, d, clippedCount(keptLines(r.view.sections, d))), d);
+	// The output cap, section by section: the oldest blocks go first, and the smallest drop that fits is found by
+	// bisection — past the first drop the rendered size only falls, so a `tail` of forty thousand lines costs a few renders.
+	for (let k = 0; k < r.view.sections.length && bytesOf(render(drop)) > budget; k++) {
+		let lo = 0;
+		let hi = r.view.sections[k]!.blocks.length;
+		while (lo < hi) {
+			const mid = (lo + hi) >> 1;
+			drop[k] = mid;
+			if (bytesOf(render(drop)) <= budget) hi = mid;
+			else lo = mid + 1;
+		}
+		drop[k] = lo;
+	}
+	const droppedByOutput = drop.reduce((a, b) => a + b, 0);
+	const hint = buildkiteLogHint(r, droppedByOutput, matchSkeleton, jobsCall);
+	return [head, viewLine, render(drop), nextHint(hint)].join("\n");
+}
+
+/** `log`'s next step: how to continue past a cap (a narrower `match` — the pattern is the reader's), or what the log cannot show. */
+function buildkiteLogHint(r: Extract<LogResult, { kind: "view" }>, droppedByOutput: number, matchSkeleton: string, jobsCall: string): string {
+	const v = r.view;
+	const dropped = v.droppedByCap + droppedByOutput;
+	if (v.kind === "failure" && v.qualified === 0) return `${matchSkeleton} — no failure-looking line under the rule; a pattern of your own reaches this pipeline's lines`;
+	if (v.kind === "match" && v.qualified === 0) return `${matchSkeleton} — nothing matched; widen the pattern`;
+	if (dropped > 0) return `${matchSkeleton} — ${dropped} oldest line${dropped === 1 ? "" : "s"} dropped; a match pattern reaches lines within the cap (no parameter raises a cap)`;
+	return `${matchSkeleton} narrows to one pattern; ${jobsCall} lists the build's other jobs`;
 }

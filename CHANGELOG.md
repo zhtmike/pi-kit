@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.12.0 — 2026-12-08
+
+A seventh tool, `buildkite`: read a public Buildkite build without credentials.
+
+- **The paying incidents.** An agent holding a Buildkite build URL could not
+  learn which jobs failed and why: Buildkite's REST API, MCP server and `bk`
+  serve organization members only (a non-member's token gets `404
+  organization not found`), and an earlier session that guessed log routes
+  concluded the pages sat behind a login wall — reading the client-rendered
+  page's Log In header as one. The public web app's data routes answer anyone:
+  the build summary at `…/builds/<n>.json`, the job records at
+  `…/builds/<n>/data/jobs.json`, and a job's log at `…/jobs/<id>/download.txt`
+  (a 302 to a pre-signed object-store URL). The new tool reads them
+  anonymously — the one network call pi-kit makes itself (docs/api.md's
+  Non-goals are amended to say so).
+- **`jobs` (the default action).** One call returns the build's line and
+  every job that did not pass, in build order, with its outcome in plain
+  words — failed, soft-failed, timed out, canceled, never ran (an upstream
+  job failed), errored before running (with Buildkite's error text, printed
+  once per distinct text) — exit status, agent, timing and job id. Counts
+  come from the records read, never from the summary's `statistics`, which
+  count ignored steps and superseded attempts: build `vllm/vllm-omni#21587`
+  holds 62 records for 33 jobs, and the tool lists 29 jobs and reports 29
+  superseded attempts where the summary says 65 jobs and 54 failed. A job
+  state outside every list is declared on the result's first line and
+  counted as unknown — never read as passed or in flight.
+- **`log`.** One job's log, cleaned (the APC timestamp prefix and escape
+  sequences off; the carriage returns of a progress overwrite handled so the
+  log is not blanked) and cut to fit 40 kB: by default the newest 40 distinct
+  failure-looking lines with a line of context each, then the last 30 lines —
+  read left to right so a line whose passing verdict comes first is never
+  selected, while `FAILED tests/x.py::test_parameters_passed_through` is — or
+  the lines matching `match`, or the last `tail` lines. The failure line is
+  not always near the end: Intel build #14292's `FAIL xpu dispatch (no card)
+  (360s, rc=124)` sits 2,507 lines above it, and a 200-line tail shows the
+  next session's passing output instead. A job that never started has no log;
+  the tool says so instead of showing an empty view.
+- **Written for a reader with no session context.** Every result and refusal
+  names its build and ends in a ready-to-issue `[next: …]` call: the `log`
+  calls of the jobs that did not pass, how to continue past a cap, the
+  repeat call on a running build, or — when a build does not exist or its
+  pipeline is not public — the membership route. Nothing is read from the
+  environment or the config; no config key.
+- **Proven by the reader it is written for.** A fresh `zai/glm-5.3-flash`
+  session given only a URL and "find out why this build failed" reached the
+  nine failing tests of `vllm-omni-amd-ci#18029` in three tool calls and the
+  `360s, rc=124` line of `vllm-omni-intel-ci#14292` in two, with no human
+  help, then compared neighboring builds unaided. A raised exception name is
+  a failure signal only outside a test id (`…[ValueError]`,
+  `…RaisesEngineDeadError::test_…` name exceptions without raising one), and
+  `Killed` stays capitalized (`test_…[killed-connectors-2]`).
+
 ## 0.11.3 — 2026-12-07
 
 Posted references link their destinations — an addressed reply's commit, a

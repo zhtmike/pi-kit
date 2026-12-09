@@ -1,9 +1,9 @@
 # pi-kit
 
 Personal hard-boundary tools for the [pi](https://pi.dev) coding agent — one
-extension entry: six gated tools over two floors, and an automatic
-session titler. Git-installed, never published; no runtime dependencies
-beyond the pi host.
+extension entry: six gated tools over two floors, a read-only Buildkite
+build reader, and an automatic session titler. Git-installed, never
+published; no runtime dependencies beyond the pi host.
 
 ```bash
 pi install git:github.com/zhtmike/pi-kit
@@ -11,7 +11,7 @@ pi install git:github.com/zhtmike/pi-kit
 
 ## The tools
 
-Six single-word names, one per gate surface:
+Seven single-word names — six gate surfaces and the Buildkite reader:
 
 | tool | what it does |
 |---|---|
@@ -21,6 +21,7 @@ Six single-word names, one per gate surface:
 | `bind` | record that a fresh review ran (the staged tree, or a to-be-posted text file) — what `commit` and gh posts spend |
 | `draft` | write/overwrite `pr_<branch-slug>.md`: template coverage, AI-assistance section, local compare URL, landed commits |
 | `post` | compose and post to GitHub via the user's gh: a COMMENT review with inline threads (verdicts `clean/minor/blocking`; each thread carries `severity`, optional `label`/`cites` (each cite a link to its file at the PR head); a thread anchored outside the file's hunks settles onto the nearest diffed line, citing the requested one), a comment, a reply (`addressed/skipped`), or a PR create/edit — gated on `comment`/`pr`, no bind file, no claim |
+| `buildkite` | read a public Buildkite build without credentials: `jobs` lists the jobs that did not pass (superseded attempts counted, not listed; an unknown state declared); `log` returns one job's log, cleaned — its failure-looking lines and the end by default, else lines matching `match`, else the last `tail` lines — under a 40 kB cap, every result ending in ready-to-issue calls |
 
 ## The floors
 
@@ -36,7 +37,8 @@ Six single-word names, one per gate surface:
   all-gates override). `pkill -f` /
   `pgrep -f` self-match blocks with the kill-by-PID remedy.
 
-Results chain the workflow with one `[next: …]` line; schema descriptions
+Results chain the workflow with one `[next: …]` line — `buildkite`'s
+stand on their own, written for a reader with no session context; schema descriptions
 stay lean (purpose, skeleton, non-inferable semantics, warnings) — mechanics
 ride runtime refusals and the hints, not prose that bills on every request.
 
