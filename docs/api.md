@@ -1,7 +1,7 @@
 # pi-kit API reference
 
 Personal hard-boundary tools for the [pi](https://pi.dev) coding agent. One
-extension entry (`src/index.ts`): six single-word tools, two floors, the
+extension entry (`src/index.ts`): seven single-word tools, two floors, the
 session titler, the `/btw` side question, and `/continue`. Git-installed:
 
 ```
@@ -291,7 +291,7 @@ land.
 ### Tool `post`
 
 One call composes and posts to GitHub through the user's authenticated `gh`
-(pi-kit opens no connection of its own). The review event is pinned to
+(pi-kit opens no connection of its own for it). The review event is pinned to
 `COMMENT` — post never submits an approve or request-changes verdict and
 never merges/closes/reopens/marks ready: those stay refuse-tier, user-only.
 The standardized summary verdicts are prose inside a comment review, never
@@ -387,6 +387,148 @@ local) and records no bind row — the gate works in any repo, including
 trees where `.pi/` is not ignored. Refuses at thinking off/minimal/low (a
 low-thinking poster publishes nothing unverified) and in dispatched lanes
 (the parent presents, takes the approval, and posts).
+
+### Tool `buildkite`
+
+Reads a public Buildkite build without credentials — the one network call
+pi-kit makes itself: anonymous GETs to buildkite.com's public data routes.
+Written for a reader with no session context (a fast-model lane told only
+to find out why a build failed): every result and refusal names its build
+and, where a next step exists, ends in a ready-to-issue `[next: …]` call;
+nothing refers to an earlier result or to the conversation. The routes are
+undocumented, so every response is shape-checked and an unrecognized one
+is declared — never an empty job list or a partial answer passed off as
+complete. Anonymous access cannot write, and pi-kit's gates own every write
+anyway: no retry, cancel, rebuild, annotate.
+
+Params: `build`, `action` (`jobs` — the default — or `log`), and for `log`
+`job`, `match`, `tail` — five, no aliases. Output cap 40 kB on every
+result. The tool knows no repository's or pipeline's log format, step
+labels, scripts or stages; lines specific to a pipeline are reached only
+through `match`.
+
+**Target (`build`).** What a user pastes:
+`https://buildkite.com/<org>/<pipeline>/builds/<n>` with any trailing path
+or `?query`; a `#<job-uuid>` fragment selects that job for `log` (the
+address Buildkite gives each job) and any other fragment refuses — or the
+short form `<org>/<pipeline>#<n>`, which results print so a follow-up
+needs no URL. Slugs are lowercase and the host is buildkite.com, whatever
+the spelling pasted. Anything else refuses naming the accepted forms,
+before any request. The host is always `https://buildkite.com`: a path
+taken from a response (the summary's `build_data_base_path`, a job's
+`base_path`) is requested only when it matches the already-validated
+slugs, build number and job id exactly — never a host from a response.
+
+**`jobs` (default).** The build's line — short form, state, branch,
+commit, pull request when there is one, start and finish; a build that did
+not run says so with Buildkite's reason before any count. Then the counts,
+disjoint and all taken from the records read (never from the summary's
+`statistics`, which count ignored steps and superseded attempts): passed ·
+did not pass · in flight · unknown · superseded attempts not listed. Then
+every job that did not pass, is in flight or is unknown, in build order:
+name, outcome in plain words, exit status (`—` when null), agent, timing,
+job id. Passed jobs are counted, not listed. A job that errored before
+running carries its error text once per distinct text — the job's own id
+inside it does not distinguish it; a later job with the same text reads
+"the same error as job N". The listing stops at the output cap with a
+counted line naming the build page. Works on a running build.
+
+A job did not pass when it reached a terminal state without being
+`finished` with `passed` true, and is not a superseded attempt. Its
+outcome is read from the record in this order: *never ran — an upstream
+job failed* (`waiting_failed`); *timed out* (`timed_out`); *canceled*
+(`canceled`); *errored before running* (`stack_errored`, with its error
+text); *soft-failed* (`soft_failed` — the build still passed); *failed*
+(`finished`, not passed). *In flight* is `running`, `reserved`,
+`scheduled` or `pending`. A state in none of these lists is listed as
+*unknown state x*, counted as unknown, and the result's first line says
+so — never counted as passed or in flight.
+
+**The attempt rule.** A job record whose `retried_in_job_uuid` is set is a
+superseded attempt: excluded from `jobs` (counted in its header), reached
+by `log` only when named by id. A build with 62 records for 33 jobs lists
+29 jobs and reports 29 superseded — not 58.
+
+**`log`.** One job of that build: the URL fragment's job, else `job` — a
+job id (a superseded attempt is reached by id), or a name substring unique
+among the build's non-superseded jobs — else, when exactly one job did not
+pass, that job; otherwise it refuses and lists the candidates with their
+ids and ready-to-issue calls. Each log line's timestamp prefix (an APC
+sequence) and escape sequences are removed; the carriage returns of a
+progress overwrite are handled — the run before a line end is a
+terminator and is dropped, one inside a line starts an overwrite of which
+only the segment after the last is kept (a rule that treats every CR as
+an overwrite blanks the log). Three views, every printed line clipped at
+500 characters and the header counting clipped lines; lines that differ
+only in numbers, quoted text or long hex runs are one line, the last
+printed with `×N`:
+
+- *Default* (neither `match` nor `tail`): the newest 40 **distinct
+  failure-looking lines**, each with its cleaned-line number and one line
+  of context before and after; then the last 30 lines of the log. A line
+  is read left to right: a passing verdict (`PASSED`, `passed`,
+  `--- PASS`, `ok` as whole words — a worker prefix such as `[gw2] ` may
+  come first) found before any failure signal makes it a passing line,
+  never a failure line; a strong signal first makes it a failure line and
+  a passing word later in the line — inside a test's name — does not undo
+  that. Strong signals: an uppercase verdict (`FAIL`, `FAILED`,
+  `FAILURE`, `ERROR`, `ERRORS`) as a whole word at a line's start (worker
+  prefix allowed) or at its end; `Traceback (most recent call last)`; a
+  line beginning `E `; a raised exception name (a capitalized
+  `…Error`/`…Exception` followed by `:`, `(`, whitespace or the line end —
+  never one a test id names inside `[…]` or before `::`) or an `…Error:`
+  message; a crash or timeout word (`timed out`, `Timeout`, `Killed`,
+  `OOM`, a nonzero `rc=<n>`, `Segmentation fault`, `core dumped`,
+  `Aborted`). The header names the rule, so the excerpt reads as a
+  heuristic. When the log has no such line, the header says so and the
+  view is the tail alone, with a `match` hint.
+- *`match`* — a regular expression (JavaScript syntax): the matching
+  lines, numbered and grouped.
+- *`tail`* — the last `tail` lines, numbered.
+
+More distinct lines than the cap → the oldest are dropped first; when the
+output cap is still exceeded, the oldest go again — and the header says
+how many of each. The header carries the job's name, id, command, agent,
+exit status, the lines (a trailing empty line counted) and the bytes
+received — a short read is visible — and which
+view was applied. A job that did not start (`started_at` null:
+`waiting_failed`, `stack_errored`, a canceled-before-start job) has no
+log: `log` says so with the job's outcome (the error text included) and
+gives the `jobs` call, instead of an empty view. A log request may answer
+302 to a pre-signed object-store URL: exactly one redirect is followed,
+and only to an `https:` location; a body whose content type does not
+begin with `text/plain` refuses — an HTML page where a log is expected is
+a changed route, not a log.
+
+**Not publicly readable.** Buildkite's REST API, MCP server and `bk`
+serve organization members only; the public web app's data routes are the
+one anonymous way. A summary or jobs response that is a 3xx (these two
+requests follow no redirect), a 4xx other than 429, or a 2xx that is not
+JSON, is one refusal naming the status and the URL asked: the build does
+not exist or its pipeline is not public, and reading a non-public pipeline
+needs membership in that Buildkite organization. A 2xx whose JSON lacks a
+field or mistypes one refuses as a changed route, naming the field and
+what came back. A 429 or a 5xx refuses as transient, naming the status, the
+URL, and that the same call can be repeated. Never an empty job list;
+never a guess about a login wall — the client-rendered page's Log In
+header is not one.
+
+**Fail loudly.** Each request is bounded by a timeout (30 s; 120 s for a
+log) and by the tool's abort signal; an expiry names the endpoint. A
+network error, an unrecognized shape, a missing field, a job id not in
+the build, an invalid regular expression, a parameter the chosen action
+does not read (naming the action that reads it), `match` with `tail` —
+each refuses, naming what was asked and what came back. An unknown job
+state is not a refusal: `jobs` lists it and declares it. A
+`has_next_page: true` response is stated — further pages exist and were
+not read, the paging parameter being unknown — never passed off as
+complete.
+
+**Anonymous and stateless.** Only anonymous GETs to buildkite.com, plus
+the one log redirect; nothing is read from the environment or the config,
+nothing is stored, no config key. Lanes need `buildkite` in their
+`tools` allowlist. Not built: `compare` against a baseline build; stage
+timings inside one job's log.
 
 ## Session titles
 
@@ -531,7 +673,9 @@ Tool results chain the workflow with one bracketed `[next: …]` line,
 appended only when the named step is real for the caller — `bind` names its
 spender, `commit` names the push/draft follow-ups, `draft` names the `post`
 step, `checkout
-worktree` names working under the returned path; `approve`'s body names the
+worktree` names working under the returned path, `buildkite` names the
+`log` calls of the jobs that did not pass, how to continue past a cap, or
+the membership route; `approve`'s body names the
 ops still stopping the run, its hint the blanket-approval follow-up when
 `destructive` is not among the grants. The convention (not the wording) is the contract;
 the texts live in `src/format.ts` under test.
@@ -553,8 +697,9 @@ the audit line lives in the transcript, never the footer.
 ## Non-goals
 
 No judgment gating, no MCP, no network of its own beyond the user's gh CLI
-(the `post` tool rides its authentication) and the titler's and `/btw`'s model
-calls, which ride the session's configured providers; no cross-harness
+(the `post` tool rides its authentication), the titler's and `/btw`'s model
+calls, which ride the session's configured providers, and `buildkite`'s
+anonymous reads of buildkite.com; no cross-harness
 portability, no publish.
 The floor is a forgetting backstop, not a sandbox.
 Standing-assumption residue, documented rather than gated: git aliases

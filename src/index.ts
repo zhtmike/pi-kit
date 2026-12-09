@@ -4,7 +4,9 @@
  * per git work tree), the git/gh approval floor (tier table in classify.ts),
  * the review-surface scaffolds (envelopes.ts), and the session titler
  * (title.ts — one background model call names a session from its first
- * prompt). The claim floor registers FIRST — its block short-circuits before
+ * prompt), and the Buildkite build reader (buildkite.ts — anonymous reads of
+ * a public build's jobs and logs, the one network call pi-kit makes itself).
+ * The claim floor registers FIRST — its block short-circuits before
  * any ask dialog. Human-facing text lives in format.ts; schema descriptions
  * stay lean (purpose, skeleton, non-inferable semantics, warnings) —
  * mechanics ride runtime refusals and the `[next: …]` result hints.
@@ -42,6 +44,7 @@ import { readStamp, stampPath, unlinkIfOurs } from "./stamp.ts";
 import { cleanTitle, firstUserPrompt, resolveTitleModel, titleRequest } from "./title.ts";
 import { BTW_LOADING, BTW_WIDGET_KEY, PROBES, PROBE_MAX_BUFFER, PROBE_NAMES, PROBE_TIMEOUT_MS, answerText, btwFailureLine, btwRequest, btwWidgetLines, createInFlightSlot, createTracker, probeText, sessionSnapshot, type InFlightSlot, type InFlightStatus, type InFlightTracker, type ProbeStep, type StepResult } from "./btw.ts";
 import { classifyTail, continueDecision, danglingCallsLine } from "./tail.ts";
+import { readBuild, shortForm, type HttpFailure, type HttpFn, type HttpResponse } from "./buildkite.ts";
 import { expandShellPath, slugify, UNEXPANDED_RE } from "./util.ts";
 import * as F from "./format.ts";
 
@@ -816,6 +819,60 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 	pi.registerTool(postTool);
+
+	// --- buildkite ---------------------------------------------------------------------------------
+	// Anonymous GETs to buildkite.com's public data routes — the one network call pi-kit makes itself.
+
+	const BUILDKITE_UA = "pi-kit buildkite reader (+https://github.com/zhtmike/pi-kit)";
+
+	/**
+	 * The HTTP caller: each request bounded by a deadline joined with the tool's abort signal, no redirect
+	 * followed of its own (the core follows exactly one, for a log, to an https: location), the bytes
+	 * counted before decoding so a short read is visible.
+	 */
+	const buildkiteHttp: HttpFn = async (req, signal) => {
+		const deadline = AbortSignal.timeout(req.timeoutMs);
+		const joined = signal === undefined ? deadline : AbortSignal.any([signal, deadline]);
+		try {
+			const res = await fetch(req.url, { redirect: "manual", signal: joined, headers: { "user-agent": BUILDKITE_UA } });
+			const buf = new Uint8Array(await res.arrayBuffer());
+			return { status: res.status, contentType: res.headers.get("content-type") ?? undefined, location: res.headers.get("location") ?? undefined, body: new TextDecoder().decode(buf), bytes: buf.byteLength };
+		} catch (e) {
+			const failure: HttpFailure =
+				deadline.aborted ? { kind: "timeout", url: req.url, detail: "" }
+				: signal?.aborted === true ? { kind: "aborted", url: req.url, detail: "" }
+				: { kind: "network", url: req.url, detail: e instanceof Error ? e.message : String(e) };
+			throw failure;
+		}
+	};
+
+	const buildkiteTool = defineTool({
+		name: "buildkite",
+		label: "Read a Buildkite build",
+		description:
+			"Read a public Buildkite build without credentials: `jobs` (default) lists the jobs that did not pass; " +
+			"`log` returns one job's log, cleaned — its failure-looking lines and end by default, else lines matching `match`, else the last `tail` lines. " +
+			"`build` takes the pasted URL or `org/pipeline#number`, which results print. Results end in ready-to-issue `[next: …]` calls. " +
+			"Public pipelines need no login — the client-rendered page's Log In header is not an auth wall; the REST API, Buildkite MCP and `bk` are members-only. " +
+			"Lanes need `buildkite` in their `tools` allowlist.",
+		parameters: Type.Object({
+			build: Type.String({ description: "The build's address: the pasted URL https://buildkite.com/<org>/<pipeline>/builds/<n> (a #<job uuid> fragment selects that job for log), or the short form org/pipeline#<n> that results print" }),
+			action: Type.Optional(stringEnum(["jobs", "log"] as const, { description: "jobs (default): the build's line and every job that did not pass; log: one job's log, cleaned" })),
+			job: Type.Optional(Type.String({ description: "log: a job id, or a name substring unique among the build's jobs; omitted when exactly one job did not pass" })),
+			match: Type.Optional(Type.String({ description: "log: a regular expression (JavaScript syntax) — the matching lines instead of the failure-looking ones" })),
+			tail: Type.Optional(Type.Integer({ description: "log: the last `tail` lines instead — another view; pass either match or tail, not both", minimum: 1 })),
+		}),
+
+		async execute(_id, params, signal, _onUpdate, _ctx) {
+			const r = await readBuild(params, buildkiteHttp, signal ?? undefined);
+			if (!r.ok) throw new Error(`${r.reason}\n${F.nextHint(r.next)}`);
+			const result = r.result;
+			const details = result.kind === "jobs" ? { target: shortForm(result.target), counts: result.counts } : { target: shortForm(result.target), job: result.job.record.id };
+			return ok(result.kind === "jobs" ? F.buildkiteJobsBody(result) : F.buildkiteLogBody(result), details);
+		},
+	});
+	pi.registerTool(buildkiteTool);
+
 	// --- /btw — the one-shot side question ------------------------------------------------------
 	// The handler returns after the loading line: pi awaits command handlers, and at idle an awaited side call
 	// would hold the owner's next prompt — so the probes and the model call run detached under the slot below.

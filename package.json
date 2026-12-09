@@ -1,7 +1,7 @@
 {
 	"name": "pi-kit",
-	"version": "0.11.3",
-	"description": "Personal hard-boundary tools for the pi coding agent: checkout claim, git/gh approval floors, review-surface scaffolds, auto session titles",
+	"version": "0.12.0",
+	"description": "Personal hard-boundary tools for the pi coding agent: checkout claim, git/gh approval floors, review-surface scaffolds, a public Buildkite build reader, auto session titles",
 	"author": "Mike Cheung",
 	"keywords": [
 		"pi-package",
@@ -17,7 +17,7 @@
 		"node": ">=22.19.0"
 	},
 	"scripts": {
-		"test": "node tests/config.test.ts && node tests/title.test.ts && node tests/classify.test.ts && node tests/post.test.ts && node tests/claim.test.ts && node tests/approvals.test.ts && node tests/envelopes.test.ts && node tests/identity.test.ts && node tests/format.test.ts && node tests/util.test.ts && node tests/status.test.ts && node tests/binds.test.ts && node tests/btw.test.ts && node tests/tail.test.ts"
+		"test": "node tests/config.test.ts && node tests/title.test.ts && node tests/classify.test.ts && node tests/post.test.ts && node tests/claim.test.ts && node tests/approvals.test.ts && node tests/envelopes.test.ts && node tests/identity.test.ts && node tests/format.test.ts && node tests/util.test.ts && node tests/status.test.ts && node tests/binds.test.ts && node tests/btw.test.ts && node tests/tail.test.ts && node tests/buildkite.test.ts"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": "*"

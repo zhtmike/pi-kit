@@ -38,7 +38,11 @@ import {
 	commitDialogBody,
 	continueConfirmBody,
 	fitLines,
+	buildkiteJobsBody,
+	buildkiteLogBody,
+	nextHint,
 } from "../src/format.ts";
+import type { JobsResult, LogResult, JobRecord, Outcome } from "../src/buildkite.ts";
 
 let failures = 0;
 const t = (name: string, fn: () => void) => {
@@ -255,6 +259,83 @@ t("every approval dialog fits the row budget — the gated command, the commit, 
 	assert.match(confirm[0]!, /^The last run stopped/);
 	assert.match(confirm.at(-1)!, /^Continuing tells the model/);
 	assert.equal(continueConfirmBody("").split("\n").length, 3);
+});
+
+// --- buildkite ----------------------------------------------------------------------------------
+
+const T = { org: "vllm", pipeline: "vllm-omni-intel-ci", number: 14292 };
+const SUMMARY = { state: "failed", number: 14292, branch: "zhtmike:duplex-minicpmo-yield-on-speech", commit: "f54010ee35a8ac0bd0ec014974e327799051c719", startedAt: "2026-12-08T02:56:52.421Z", finishedAt: "2026-12-08T03:32:45.934Z", pullRequest: "#11672", notRunReason: null, dataPath: "/vllm/vllm-omni-intel-ci/builds/14292/data" };
+const J = (over: Partial<JobRecord> = {}): JobRecord => ({
+	id: "01a25395-6985-4f35-b72d-b390defafb6c",
+	name: "Intel: XPU Test · 1 card",
+	state: "finished",
+	passed: false,
+	softFailed: false,
+	stackErrored: false,
+	stackErrorDetail: null,
+	exitStatus: 1,
+	retriedIn: null,
+	startedAt: "2026-12-08T02:57:12.497Z",
+	finishedAt: "2026-12-08T03:32:45.670Z",
+	timedOutAt: null,
+	canceledAt: null,
+	agentName: "aicf-jf-cicd-15-card3",
+	command: "bash .buildkite/intel/scripts/run-xpu-test.sh",
+	basePath: "/organizations/vllm/pipelines/vllm-omni-intel-ci/builds/14292/jobs/01a25395-6985-4f35-b72d-b390defafb6c",
+	...over,
+});
+const failed: Outcome = { kind: "failed" };
+
+t("buildkite jobs body: the build's line, the counts from the records, each listed job with outcome · exit · agent · timing · id, then the log calls", () => {
+	const jobs: JobsResult = {
+		kind: "jobs",
+		target: T,
+		summary: SUMMARY,
+		hasNextPage: false,
+		counts: { passed: 2, didNotPass: 1, inFlight: 0, unknown: 0, superseded: 0 },
+		listed: [{ index: 2, record: J(), outcome: failed }],
+		inFlight: false,
+	};
+	const body = buildkiteJobsBody(jobs);
+	const lines = body.split("\n");
+	assert.equal(lines[0], "vllm/vllm-omni-intel-ci#14292 — state failed · branch zhtmike:duplex-minicpmo-yield-on-speech · commit f54010ee35a8ac0bd0ec014974e327799051c719 · pull request #11672 · started 2026-12-08 02:56:52Z · finished 2026-12-08 03:32:45Z (35m54s)");
+	assert.equal(lines[1], "jobs, counted from the build's job records rather than Buildkite's summary: 2 passed · 1 did not pass · 0 in flight · 0 unknown · 0 superseded attempts not listed");
+	assert.equal(lines[2], "jobs that did not pass, are in flight or are unknown, in build order (1):");
+	assert.equal(lines[3], "1. Intel: XPU Test · 1 card — failed · exit 1 · agent aicf-jf-cicd-15-card3 · 2026-12-08 02:57:12Z → 2026-12-08 03:32:45Z (35m33s) · job 01a25395-6985-4f35-b72d-b390defafb6c");
+	assert.equal(lines[4], '[next: buildkite(build "vllm/vllm-omni-intel-ci#14292", action "log", job "01a25395-6985-4f35-b72d-b390defafb6c")]');
+	// an unknown state is declared on the first line and listed as unknown; a running build adds the repeat call
+	const unknown: JobsResult = { ...jobs, counts: { passed: 0, didNotPass: 0, inFlight: 1, unknown: 2, superseded: 0 }, listed: [
+		{ index: 0, record: J({ id: "01a25395-0000-4000-8000-000000000001", name: "a", state: "broken", exitStatus: null, startedAt: null }), outcome: { kind: "unknown", state: "broken" } },
+		{ index: 1, record: J({ id: "01a25395-0000-4000-8000-000000000002", name: "b", state: "running", exitStatus: null, finishedAt: null }), outcome: { kind: "in-flight", state: "running" } },
+		{ index: 2, record: J({ id: "01a25395-0000-4000-8000-000000000003", name: "c", state: "pending", exitStatus: null, startedAt: null, finishedAt: null }), outcome: { kind: "unknown", state: "pending" } },
+	], inFlight: true, summary: { ...SUMMARY, state: "started", finishedAt: null } };
+	const u = buildkiteJobsBody(unknown).split("\n");
+	assert.equal(u[0], "2 jobs have unrecognized states — listed below as unknown, never counted as passed or in flight");
+	assert.match(u[1], /^vllm\/vllm-omni-intel-ci#14292 — state started · .* · started 2026-12-08 02:56:52Z · finished —$/);
+	const last = u.at(-1)!;
+	assert.equal(last, '[next: buildkite(build "vllm/vllm-omni-intel-ci#14292", action "jobs") — the build is in flight (state started); call again to re-read]');
+	assert.equal(buildkiteJobsBody({ ...jobs, listed: [], counts: { passed: 3, didNotPass: 0, inFlight: 0, unknown: 0, superseded: 0 } }).endsWith("\nevery job passed — no job to list"), true);
+});
+
+t("buildkite log body: the header names the job, id, outcome, command, agent, timing, bytes and lines; the view names its rule; the hint narrows or continues", () => {
+	const lines = ["$ bash run", "FAIL xpu dispatch (no card) (360s, rc=124)", "PASSED tests/x.py::test_y", ""];
+	const view: Extract<LogResult, { kind: "view" }> = { kind: "view", target: T, summary: SUMMARY, hasNextPage: false, job: { record: J(), outcome: failed }, bytes: 6778439, lines, view: { kind: "failure", qualified: 1, distinct: 1, droppedByCap: 0, sections: [{ title: "failures", blocks: [[{ n: 1, text: lines[0]!, selected: false, repeat: 1 }, { n: 2, text: lines[1]!, selected: true, repeat: 1 }, { n: 3, text: lines[2]!, selected: false, repeat: 1 }]] }, { title: "tail", blocks: lines.map((text, i) => [{ n: i + 1, text, selected: false, repeat: 1 }]) }] } };
+	const body = buildkiteLogBody(view);
+	const out = body.split("\n");
+	assert.equal(out[0], "vllm/vllm-omni-intel-ci#14292 · job Intel: XPU Test · 1 card · id 01a25395-6985-4f35-b72d-b390defafb6c — failed · exit 1 · agent aicf-jf-cicd-15-card3 · 2026-12-08 02:57:12Z → 2026-12-08 03:32:45Z (35m33s)");
+	assert.equal(out[1], "command: bash .buildkite/intel/scripts/run-xpu-test.sh");
+	assert.equal(out[2], "log: 6,778,439 bytes · 4 lines (a trailing empty line counted) · timestamps and escape sequences removed");
+	assert.match(out[3]!, /^view: failure-looking lines by heuristic — an uppercase verdict at a line's start or end, a Traceback or E-line, a raised exception name, an …Error: message, or a crash or timeout word; a passing verdict first disqualifies\. Newest 40 distinct \(×N = repeated N times;[^\n]*\), 1 line of context each; then the last 30 lines$/);
+	assert.equal(out[4], "failure-looking lines — 1 distinct line of 1 line:");
+	assert.deepEqual(out.slice(5, 10), ["  1: $ bash run", "> 2: FAIL xpu dispatch (no card) (360s, rc=124)", "  3: PASSED tests/x.py::test_y", "last 4 lines of the log:", "  1: $ bash run"]);
+	assert.equal(out.at(-1), `[next: buildkite(build "vllm/vllm-omni-intel-ci#14292", action "log", job "01a25395-6985-4f35-b72d-b390defafb6c", match "<pattern>") narrows to one pattern; buildkite(build "vllm/vllm-omni-intel-ci#14292", action "jobs") lists the build's other jobs]`);
+	assert.equal(nextHint("x"), "[next: x]");
+	// a job that never started: the outcome and the jobs call, no view
+	const notStarted: LogResult = { kind: "not-started", target: T, summary: SUMMARY, hasNextPage: false, job: { record: J({ startedAt: null, state: "waiting_failed", exitStatus: null }), outcome: { kind: "never-ran" } } };
+	assert.equal(
+		buildkiteLogBody(notStarted),
+		"vllm/vllm-omni-intel-ci#14292 · job Intel: XPU Test · 1 card · id 01a25395-6985-4f35-b72d-b390defafb6c — never ran — an upstream job failed · exit —\nthe job never started (started_at is null), so there is no log to read\n[next: buildkite(build \"vllm/vllm-omni-intel-ci#14292\", action \"jobs\") lists the build's jobs — this one has no log]",
+	);
 });
 
 process.exit(failures === 0 ? 0 : 1);
