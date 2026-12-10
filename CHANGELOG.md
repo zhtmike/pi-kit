@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.12.1 — 2026-12-10
+
+Session grants are permanent for their session's branch.
+
+- **A quit no longer ends an approval.** The quit handler recorded a clear
+  in the session file, so resuming the session — after a quit or a
+  signal-driven shutdown — dropped every grant and the owner had to
+  re-approve work already approved. Nothing writes a clear now:
+  a grant stays in force on its branch across quit, reload, resume, and fork
+  (`/new` starts clean), `destructive` included. A fork inherits the grants
+  its branch carries; no lifecycle path and no agent action revokes one.
+- **A legacy clear is inert.** Session files written under an older version
+  carry `cleared` entries — a lifecycle artifact (quit or fork), never an
+  owner's revocation; replaying one no longer revokes the grants before it.
+  `foldGrants` folds only the active branch — `/tree` to before a grant
+  drops it, and back restores it — with the same validation of `granted`.
+  The drop holds for the branch you continue on: pi persists the new leaf
+  with the next entry, so a navigation not followed by one is in-memory
+  only and a later resume reads the file's last leaf.
+
 ## 0.12.0 — 2026-12-08
 
 A seventh tool, `buildkite`: read a public Buildkite build without credentials.

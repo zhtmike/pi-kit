@@ -41,7 +41,7 @@ The full reference never enters context.
 - `src/tail.ts` — `/continue`'s pure core: the tail classifier (answered, truncated, awaiting a reply, dangling calls, interrupted) and the continue/confirm/noop decision
 - `src/classify.ts` — the tier table (pure)
 - `src/claim.ts` / `src/claimrun.ts` / `src/stamp.ts` — claim rows, runner, stamp/lock IO
-- `src/approvals.ts` — the gate-action vocabulary, shape→action map, session-approval record/replay core: `foldGrants` replays the active branch under validation, a quit ending grants in time (pure; recognition is the agent's judgment via `approve`)
+- `src/approvals.ts` — the gate-action vocabulary, shape→action map, session-approval record/replay core: `foldGrants` replays the active branch under validation — a grant never expires; the branch alone decides it (pure; recognition is the agent's judgment via `approve`)
 - `src/envelopes.ts` — review-surface shapes (verdict vocabularies, markers, footers), PR-template discovery, remote-URL parsing (pure)
 - `src/post.ts` — the post tool's pure core: kind validation, text composition, thread anchors settled against the PR diff's hunks, and the REST payloads, the review event pinned to COMMENT (pure)
 - `src/buildkite.ts` — the buildkite tool's pure core: target parsing, request URLs, response shape checks, the attempt rule and outcome classification, job resolution, log cleaning and the three views, refusal reasons with next steps; the HTTP call is passed in (pure)

@@ -67,7 +67,7 @@ export function worktreeNextHint(): string {
 export function approveNextHint(destructiveUngranted = false): string {
 	return destructiveUngranted
 		? nextHint('if the approval covered every gate ("all gates", YOLO), call approve with destructive too — it overrides the refuse rows; the granted ops already run without a dialog')
-		: nextHint("run the granted ops — they proceed without a dialog until this session quits");
+		: nextHint("run the granted ops — they proceed without a dialog");
 }
 
 // --- footer labels -------------------------------------------------------------------------
@@ -209,8 +209,8 @@ export function checkoutClaimBody(row: number, sid: string, root: string): strin
 /** approve's result — the grants in force, the actions left out and what still stops for them; `destructive` among the left-out names the mid-run block. */
 export function approveBody(actions: string[], source: string): string {
 	const uncovered = ALL_ACTIONS.filter((a) => !actions.includes(a));
-	const head = `recorded: ${actions.join(", ")} approved for this session ("${source}") — coverage until quit.`;
-	if (uncovered.length === 0) return `${head} Every gate is covered.\n${nextHint("run — every gate action is covered until this session quits")}`;
+	const head = `recorded: ${actions.join(", ")} approved for this session ("${source}") — coverage stays in force on this branch (quit, resume, and fork keep it).`;
+	if (uncovered.length === 0) return `${head} Every gate is covered.\n${nextHint("run — every gate action is covered")}`;
 	const yolo = uncovered.includes("destructive");
 	return [
 		`${head} Not granted: ${uncovered.join(", ")}.`,

@@ -88,20 +88,20 @@ t("approve's result names the actions left out; destructive among them names the
 	// the pre-approved long run: "all gates" recorded as four actions, then a refuse shape still blocks mid-run
 	assert.equal(
 		approveBody(["commit", "push", "pr", "comment"], "I have pre-approved all gates"),
-		'recorded: commit, push, pr, comment approved for this session ("I have pre-approved all gates") — coverage until quit. Not granted: tag, release, destructive.\n' +
+		'recorded: commit, push, pr, comment approved for this session ("I have pre-approved all gates") — coverage stays in force on this branch (quit, resume, and fork keep it). Not granted: tag, release, destructive.\n' +
 			"A refuse shape — bash git commit (amend and --no-verify included), gh pr merge, gh pr review --approve, gh api prose, a push to a non-owner remote — still blocks mid-run naming the destructive grant; an ask shape not granted still raises its dialog.\n" +
 			'[next: if the approval covered every gate ("all gates", YOLO), call approve with destructive too — it overrides the refuse rows; the granted ops already run without a dialog]',
 	);
 	assert.equal(
 		approveBody(["push", "destructive"], "push it, and yes to the reset"),
-		'recorded: push, destructive approved for this session ("push it, and yes to the reset") — coverage until quit. Not granted: commit, pr, comment, tag, release.\n' +
+		'recorded: push, destructive approved for this session ("push it, and yes to the reset") — coverage stays in force on this branch (quit, resume, and fork keep it). Not granted: commit, pr, comment, tag, release.\n' +
 			"Those shapes still stop the run.\n" +
-			"[next: run the granted ops — they proceed without a dialog until this session quits]",
+			"[next: run the granted ops — they proceed without a dialog]",
 	);
 	assert.equal(
 		approveBody(["commit", "push", "pr", "comment", "tag", "release", "destructive"], "yolo"),
-		'recorded: commit, push, pr, comment, tag, release, destructive approved for this session ("yolo") — coverage until quit. Every gate is covered.\n' +
-			"[next: run — every gate action is covered until this session quits]",
+		'recorded: commit, push, pr, comment, tag, release, destructive approved for this session ("yolo") — coverage stays in force on this branch (quit, resume, and fork keep it). Every gate is covered.\n' +
+			"[next: run — every gate action is covered]",
 	);
 });
 
