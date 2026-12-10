@@ -123,7 +123,7 @@ export default function (pi: ExtensionAPI) {
 	const childMarker = (): boolean => process.env.PI_MINIMAL_DISPATCH_CHILD === "1";
 
 	/** Record a grant entry; the failure message returns for the caller to fail loud at the point of failure. */
-	function recordEntry(data: { granted?: ApprovalAction[]; cleared?: boolean; source?: string }): string | undefined {
+	function recordEntry(data: { granted?: ApprovalAction[]; source?: string }): string | undefined {
 		try {
 			pi.appendEntry(APPROVAL_ENTRY, data);
 			return undefined;
@@ -139,29 +139,24 @@ export default function (pi: ExtensionAPI) {
 	// Recognition is the session agent's judgment — the `approve` tool records
 	// what it judged granted (TUI-channel only); no phrase matcher runs on input.
 
-	pi.on("session_start", (event, ctx) => {
+	pi.on("session_start", (_event, ctx) => {
 		currentSid = ctx.sessionManager.getSessionId() ?? "";
 		bindStatusSink((line) => ctx.ui.setStatus("pi-kit", line));
-		// In-memory state rebuilds from the active branch at every session_start and after /tree;
-		// a fork clears so a later reload does not replay the parent's set.
-		grants = foldGrants(ctx.sessionManager.getBranch(), ctx.sessionManager.getEntries(), APPROVAL_ENTRY);
-		if (event.reason === "fork") {
-			recordEntry({ cleared: true });
-			grants = new Set();
-		}
+		// In-memory state rebuilds from the active branch at every session_start and after /tree —
+		// grants recorded there stay; quit and fork keep them.
+		grants = foldGrants(ctx.sessionManager.getBranch(), APPROVAL_ENTRY);
 		if (root === null) treeOf(process.cwd()).catch(() => {});
 		approvalFooter();
 	});
 
 	pi.on("session_tree", (_event, ctx) => {
 		// /tree moves the leaf: grants follow the branch now in force, footer included.
-		grants = foldGrants(ctx.sessionManager.getBranch(), ctx.sessionManager.getEntries(), APPROVAL_ENTRY);
+		grants = foldGrants(ctx.sessionManager.getBranch(), APPROVAL_ENTRY);
 		approvalFooter();
 	});
 	pi.on("session_shutdown", (event) => {
 		// Only quit unlinks — reload/new/resume/fork keep the tree the returning process occupies.
 		if (event.reason !== "quit") return;
-		recordEntry({ cleared: true });
 		unlinkIfOursNow();
 	});
 	process.on("exit", () => {
@@ -233,7 +228,7 @@ export default function (pi: ExtensionAPI) {
 		if (c.tier === "allow") return;
 		if (c.tier === "selfmatch") return { block: true, reason: c.reason };
 		if (c.tier === "refuse") {
-			// The coarse all-gates grant overrides the refuse rows — explicit owner say-so, quoted and until-quit.
+			// The coarse all-gates grant overrides the refuse rows — explicit owner say-so, quoted and for the session.
 			if (refuseCovered(grants)) {
 				allowedVia.set(event.toolCallId, "session approval (destructive — refuse row)");
 				return;
@@ -395,7 +390,7 @@ export default function (pi: ExtensionAPI) {
 		description:
 			"Record that the user approved the named gated actions for this session — call it when their TUI message grants them (your judgment: a directive or an approval of the session/gate/verbs; hedges, negations, and questions are not approvals). " +
 			"A blanket approval — \"all gates\", YOLO — is every action, `destructive` included. " +
-			"Grants last until quit; the coarse `destructive` grant overrides the refuse rows and the non-owner-push refusal.",
+			"Grants stay in force on this branch — quit, resume, and fork keep them; only a branch move drops one. The coarse `destructive` grant overrides the refuse rows and the non-owner-push refusal.",
 		parameters: Type.Object({
 			actions: Type.Array(stringEnum(ALL_ACTIONS as unknown as readonly string[], { description: "The actions the user approved (`destructive` — the all-gates grant — overrides the refuse rows and non-owner pushes; a blanket approval names it too)" })),
 			source: Type.String({ description: "Short quote of the user's approving words (recorded in the session entry)" }),

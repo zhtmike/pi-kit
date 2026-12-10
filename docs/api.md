@@ -188,20 +188,23 @@ is granted a refuse shape still blocks mid-run.
 owner's TUI session (mode `tui`, no child markers — lanes and headless runs
 never self-approve; their channel is `standingAllows`; child detection keys
 on `PI_MINIMAL_DISPATCH_CHILD=1`, the marker pi-minimal-dispatch sets on its
-lanes — renaming it is a cross-package contract). Grants last until
-quit, survive compaction (session entries), replay along the active branch
-— at every session start and after every `/tree` navigation — and show
-on the footer as action names (`approved: commit, push`; the quoted source
-lives in the session entry — the audit trail, not the footer). Dialog
-"for-this-session" clicks use
+lanes — renaming it is a cross-package contract). A grant stays in force
+on the branch that carries it: it survives compaction, quit, reload, resume,
+and fork (session entries), replays at every session start and after every
+`/tree` navigation, and shows on the footer as action names
+(`approved: commit, push`; the quoted source lives in the session entry —
+the audit trail, not the footer). A new session (`/new`) starts with none.
+Only a branch move changes the set mid-run — no lifecycle path and no agent
+action revokes a grant. The coarse `destructive` grant has the same
+lifetime. Dialog "for-this-session" clicks use
 the same record. Every approval dialog fits a 24-row terminal: its body
 is capped at twelve rows, a named tail saying how much was left out — the
 commit dialog shows the subject and the staged stat, the message body
 being the landed commit's to read. To a terminal that supports program
 status (OSC 7501), every approval dialog reports a permission request,
 not a question. A named `commit` or `push` covers every later matching op
-until quit — new files, public signatures, new dependencies, >50 lines
-included. `push` stays
+for the rest of the branch — new files, public signatures, new
+dependencies, >50 lines included. `push` stays
 owner-checked except under the coarse grant; refuse-tier shapes are covered only by a session `destructive` grant (the all-gates override — standing allows never reach it), and a covered gh post waives its `--body-file` bind the same way a pre-approved commit waives its bind.
 
 ### Tool `bind`
@@ -683,10 +686,13 @@ the texts live in `src/format.ts` under test.
 ## Status bar
 
 One footer line: `approved: <actions>` while session grants are in force,
-empty otherwise — grants render as action names and survive reload/resume
-(rebuilt from the active branch's entries at session start and after `/tree`;
-fork and quit clear them, and a quit's clear holds wherever the leaf later
-goes — navigating to before it restores nothing). Everything else
+empty otherwise — grants render as action names and stay in force across
+quit, reload, resume, and fork (rebuilt from the active branch's entries at
+session start and after `/tree`; `/new` starts with none, and navigating the
+leaf to before a grant drops it — back restores it). The drop holds for the
+branch you continue on: pi writes the new leaf with the next entry, so a
+navigation not followed by one is in-memory only — a later resume reads the
+file's last leaf, and the grant returns. Everything else
 lives where it happens: claim blocks and refusals in the blocked tool
 result, approval-record failures at the point of failure (the `approve`
 tool errors; a dialog whose for-this-session click failed to persist says
