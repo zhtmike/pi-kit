@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.13.0 — 2026-12-15
+
+The titler's and `/btw`'s model calls book their spend into the session; the pi floor is 1.8.0.
+
+- **The paying gap.** Both background calls — one per interactive session
+  for the title, one per `/btw` — awaited `streamSimple(...).result()` and
+  dropped the `AssistantMessage`'s `usage`: the footer's cost, `/session`'s
+  per-model breakdown and every export header under-reported the session by
+  exactly what those calls spent, and nothing else in pi could have known.
+  pi 1.8.0 added `pi.appendUsage()` for usage a session's messages do not
+  carry (pi's own cache warmer writes the same kind of entry). Each finished
+  call now hands it one record — `kind: "session_title"` or `"btw"`, the
+  answering `provider`/`model`, the call's `usage` whole, no note — and a
+  call that spent nothing (zero tokens and zero cost) books nothing.
+- **Under the existing guards.** The titler books right after `settle()`:
+  an aborted or failed call books what it spent, and a result arriving after
+  a session switch books nothing, like its title. `/btw`'s outcome now
+  carries the result, and the handler books only while `isCurrent()` holds —
+  a call cancelled by a newer `/btw`, a bare `/btw`, or the session's end
+  books nothing, its answer landing nowhere either. A record that cannot be
+  written (a host without the API, an inactive session) is one `warning`
+  notification naming the cause; the title or answer is never lost to it.
+  No runtime floor guard: these are soft sections, and a soft section warns.
+- **The `/btw` pin, re-stated.** api.md said "no entry of any kind is
+  written" and the README "nothing is written" — both meant the main
+  conversation, and every concern they list still holds: no message is sent,
+  no entry enters the context or the transcript, the run is uninterrupted,
+  the cached prefix survives. What the session file now carries is one
+  `usage` entry per call — model, tokens, cost, timestamp — which the footer,
+  `/session` and export headers count; never the question or the answer.
+  Both docs say exactly that.
+- **Floor.** `appendUsage` does not exist on pi 1.7.0, so the floor is 1.8.0
+  (AGENTS.md, CONTRIBUTING.md, both CI pins); the canary against pi latest
+  stays.
+
 ## 0.12.1 — 2026-12-10
 
 Session grants are permanent for their session's branch.

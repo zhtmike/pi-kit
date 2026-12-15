@@ -58,8 +58,10 @@ The reply is reduced to plain text in the prompt's language, capped at
 `/btw <question>` asks one side question out of band — answered once,
 below the editor, from a snapshot of the active branch, the live run
 status, and GPU/CPU probes read through a closed, shell-free table — and
-never enters the session: nothing is written, the main run is untouched,
-the main prompt cache survives. The answer stays until your next prompt,
+never enters the conversation: neither question nor answer is written
+anywhere, the main run is untouched, the main prompt cache survives — only
+the call's token usage is booked into the session's cost (a hidden entry,
+no text). The answer stays until your next prompt,
 the next `/btw`, or a bare `/btw`. `btw.model` names the side model with
 no default; a missing or unresolvable pin turns `/btw` off with one
 warning at start.
