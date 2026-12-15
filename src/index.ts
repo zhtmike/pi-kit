@@ -41,7 +41,7 @@ import {
 import { checkDraft, isGithubHost, parseRemoteUrl, readTemplate } from "./envelopes.ts";
 import { anchorsOutsideDiff, checkPrBody, parseCommitUrl, parseDiffedFiles, parsePullRef, postRequest, settleAnchors, validatePost, type AnchorMove, type PostComment, type PostParams } from "./post.ts";
 import { setStatusPart, bindStatusSink } from "./status.ts";
-import { readStamp, stampPath, unlinkIfOurs } from "./stamp.ts";
+import { atProcessExit, readStamp, stampPath, unlinkIfOurs } from "./stamp.ts";
 import { cleanTitle, firstUserPrompt, resolveTitleModel, titleRequest } from "./title.ts";
 import { BTW_LOADING, BTW_WIDGET_KEY, PROBES, PROBE_MAX_BUFFER, PROBE_NAMES, PROBE_TIMEOUT_MS, answerText, btwFailureLine, btwRequest, btwWidgetLines, createInFlightSlot, createTracker, probeText, sessionSnapshot, type InFlightSlot, type InFlightStatus, type InFlightTracker, type ProbeStep, type StepResult } from "./btw.ts";
 import { classifyTail, continueDecision, danglingCallsLine } from "./tail.ts";
@@ -160,16 +160,10 @@ export default function (pi: ExtensionAPI) {
 		if (event.reason !== "quit") return;
 		unlinkIfOursNow();
 	});
-	process.on("exit", () => {
-		try {
-			unlinkIfOursNow();
-		} catch {
-			/* best-effort */
-		}
-	});
+	atProcessExit(unlinkIfOursNow);
 
 	function unlinkIfOursNow(): void {
-		unlinkIfOurs(root ?? process.cwd(), currentSid);
+		unlinkIfOurs(root ?? process.cwd(), selfOf(currentSid));
 	}
 
 	// --- the claim floor (registered FIRST — its block short-circuits before any ask dialog) ---
@@ -887,7 +881,11 @@ export default function (pi: ExtensionAPI) {
 		// cancelled: its answer lands and then follows the same rule. Never at agent_settled, which can fire before the answer is read.
 		if (event.messageType === "user" && ctx.hasUI) ctx.ui.setWidget(BTW_WIDGET_KEY, undefined);
 	});
-	pi.on("session_shutdown", () => btwSlot.release());
+	pi.on("session_shutdown", (_event, ctx) => {
+		btwSlot.release();
+		// The aside leaves with its session — the interactive host clears widgets on a switch, RPC does not.
+		if (ctx.hasUI) ctx.ui.setWidget(BTW_WIDGET_KEY, undefined);
+	});
 
 	/** Every step under the slot's signal — a newer /btw or a shutdown stops the probes too. */
 	async function runSteps(steps: readonly ProbeStep[], cwd: string, signal: AbortSignal): Promise<StepResult[]> {

@@ -106,8 +106,11 @@ created only where `.pi/` is gitignored — pi-kit never edits ignore files.
 | `worktree` | the blocked-session escape: returns an existing-or-new detached worktree at `<root>/.pi/worktrees/<sid>`; an existing **clean** worktree whose HEAD differs from the checkout's is re-rooted at the checkout's HEAD (sequential milestone lanes get the latest verified commit as base); a dirty one is returned as-is (its edits are unlanded work); the main checkout's claim is unchanged |
 | `clean` | delete exactly `.pi/work/s/<own sid>/` — siblings unreachable, empty sid refuses |
 
-There is no `release` action — the stamp is not a chore the model performs; a
-quit/exit unlinks it best-effort (reload/new/resume/fork keep it).
+There is no `release` action — the stamp is not a chore the model performs. A
+quit or exit unlinks, best-effort, the stamp **this process** wrote — matched
+on pid, host and start token, the row-2 identity — so a replacement's
+re-stamp under a new sid goes with it and another process's stamp never does,
+same sid or not; reload/new/resume/fork keep it (the process stays).
 
 ### The claim rows
 
@@ -635,8 +638,9 @@ cancels a pending call, and prints the usage.
   (`bare /btw clears`), then the body — `asking …`, the answer, or the
   failure. No focus steal, no blocked-status report, so it holds while the
   main run streams; it goes when the next prompt starts a run, at the next
-  `/btw`, or at a bare `/btw` — never at `agent_settled`, which can fire
-  before the answer is read or while the call is in flight. A `/btw` still
+  `/btw`, at a bare `/btw`, or when its session shuts down — never at
+  `agent_settled`, which can fire before the answer is read or while the call
+  is in flight. A `/btw` still
   in flight when the prompt submits is not cancelled: its answer lands and
   then follows the same rule. The string-array widget carries no
   width, so the body's bound is a character cap (720 — about nine rows at 80
