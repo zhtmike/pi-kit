@@ -1,6 +1,7 @@
 /**
  * Stamp and lock IO — `.pi/OWNER.json` and the `wx` lock discipline shared
- * with the binds file. Pure Node (fs/child_process), no host imports, so the
+ * with the binds file, plus the once-per-process exit hook quit hygiene rides.
+ * Pure Node (fs/child_process), no host imports, so the
  * tests drive it on temp dirs. Records are written whole (atomic tmp+rename
  * where a reader could race); creation is always `wx` — never a silent
  * overwrite of a foreign record.
@@ -107,13 +108,42 @@ export function writeStamp(root: string, rec: StampRecord): void {
 	fs.renameSync(tmp, file);
 }
 
-export function unlinkIfOurs(root: string, sid: string): void {
+/**
+ * Remove the stamp this process wrote — pid, host and start token, the identity claim row 2
+ * already treats as ours — whatever sid a session replacement re-stamped it under. Another
+ * process's stamp is never touched, same sid or not.
+ */
+export function unlinkIfOurs(root: string, self: StampRecord): void {
 	try {
 		const cur = readStamp(root);
-		if (cur !== null && cur !== "malformed" && cur.sid === sid) fs.unlinkSync(stampPath(root));
+		if (cur !== null && cur !== "malformed" && cur.pid === self.pid && cur.host === self.host && cur.token === self.token) {
+			fs.unlinkSync(stampPath(root));
+		}
 	} catch {
 		// best-effort on quit/exit
 	}
+}
+
+// --- process exit -------------------------------------------------------------------------
+
+let exitFn: (() => void) | null = null;
+let exitHooked = false;
+
+/**
+ * Run `fn` when the process exits. The hook is installed once per process however many times
+ * this is called, and the latest `fn` wins — a replaced session's closure is not the one that runs.
+ */
+export function atProcessExit(fn: () => void): void {
+	exitFn = fn;
+	if (exitHooked) return;
+	exitHooked = true;
+	process.on("exit", () => {
+		try {
+			exitFn?.();
+		} catch {
+			// best-effort: exit-time hygiene never decides the exit code
+		}
+	});
 }
 
 // --- locks -------------------------------------------------------------------------------

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.13.1 — 2026-12-15
+
+State that outlived a session switch — found auditing pi-kit for the
+statusbar leak fixed in pi-minimal-dispatch 0.9.1.
+
+- **The exit hook piled up.** `process.on("exit")` was registered inside the
+  extension factory, which pi re-invokes on every in-process `/new`,
+  `/resume` and `/fork` — one more listener per switch, every one a stale
+  closure that re-read the stamp at exit and matched it against its own
+  stale sid. Measured under `pi --mode rpc`: 12 listeners after 11 switches,
+  1 now. The hook is
+  installed once per process; the latest session's hygiene is the one that
+  runs.
+- **Quit hygiene follows the process, not the sid.** `unlinkIfOurs` matched
+  the stamp on session id alone, so after a `/new` that made no gated call
+  the stamp kept the old sid and only a stale listener's exit could remove
+  it — and a session resumed in a second process could have its stamp
+  removed by the first process's quit. The stamp this process wrote — pid,
+  host and start token, the row-2 identity — now goes with it whatever sid
+  a replacement re-stamped it under; another process's stamp is never
+  touched.
+- **The `/btw` aside leaves with its session.** `session_shutdown` clears
+  the widget wherever there is a UI. The interactive host already cleared
+  widgets on a switch; RPC mode does not, so the previous session's aside
+  stayed in the client until the next prompt.
+
 ## 0.13.0 — 2026-12-15
 
 The titler's and `/btw`'s model calls book their spend into the session; the pi floor is 1.8.0.

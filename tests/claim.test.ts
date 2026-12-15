@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { BLIND, decideClaim, probeWith, type StampRecord } from "../src/claim.ts";
 import { recordBinds, spendBind, findBind, readBinds } from "../src/binds.ts";
-import { createStamp, readStamp, lockPath, takeLock, readStartToken } from "../src/stamp.ts";
+import { createStamp, readStamp, lockPath, stampPath, takeLock, readStartToken, unlinkIfOurs, atProcessExit } from "../src/stamp.ts";
+import { selfOf } from "../src/claimrun.ts";
 import { slugify } from "../src/util.ts";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -101,6 +102,35 @@ t("stamps: wx create; EEXIST returns false; a live foreign stamp is retained", (
 		const stamp = readStamp(root);
 		assert.ok(stamp !== null && stamp !== "malformed" && stamp.sid === "a");
 	});
+});
+t("quit hygiene: the stamp this process wrote goes with it, whatever sid a replacement re-stamped it under", () => {
+	withRoot((root) => {
+		createStamp(root, selfOf("older-session"));
+		unlinkIfOurs(root, selfOf("current-session"));
+		assert.equal(readStamp(root), null);
+	});
+});
+t("quit hygiene: another process's stamp is never touched — same sid under another pid, or a reused pid with another token", () => {
+	withRoot((root) => {
+		const me = selfOf("s");
+		createStamp(root, { ...me, pid: 999999 });
+		unlinkIfOurs(root, me);
+		assert.notEqual(readStamp(root), null); // the same session, resumed in another process
+		fs.unlinkSync(stampPath(root));
+		createStamp(root, { ...me, token: `${me.token}+1` });
+		unlinkIfOurs(root, me);
+		assert.notEqual(readStamp(root), null); // a later process on the reused pid
+	});
+});
+t("exit hook: one `exit` listener per process, however many sessions register — and the latest registration is the one that runs", () => {
+	const prior = new Set(process.listeners("exit"));
+	const ran: string[] = [];
+	atProcessExit(() => ran.push("first"));
+	atProcessExit(() => ran.push("latest"));
+	const added = process.listeners("exit").filter((f) => !prior.has(f));
+	assert.equal(added.length, 1);
+	added[0]!(0); // the exit event fires once, at the real exit — the hook is invoked directly here
+	assert.deepEqual(ran, ["latest"]);
 });
 t("locks: a dead or malformed holder is taken over; our own leftover is re-taken", () => {
 	withRoot((root) => {
