@@ -563,7 +563,13 @@ aborted; a cleared name stays clear for the rest of the process).
   call asks for `reasoning: "minimal"` (pi's smallest thinking budget,
   clamped up where a model lacks the level), caps the answer at 4 ×
   `maxLength` tokens (floor 64; pi adds the thinking budget on top), sends no
-  cache, and is cut at `timeoutMs`.
+  cache, and is cut at `timeoutMs`. Its spend is booked into the session
+  through `pi.appendUsage` (a `usage` entry pi hides from the transcript and
+  the context; the footer, `/session` and export headers count it) once the
+  call is still the current session's — an aborted or failed call books what
+  it spent, and a result arriving after a session switch books nothing, like
+  its title. A record that cannot be written is one `warning` notification
+  naming the cause; the title itself is unaffected.
 - **The title** — the model's reply is reduced to plain text: the first
   line that still holds text once peeled — fences and markdown markers off,
   then a `Title:`/`标题：` label, wrapping quotes, and a leading bullet peeled
@@ -586,10 +592,14 @@ aborted; a cleared name stays clear for the rest of the process).
 
 A user-invoked command: `/btw <question>` asks one side question out of band
 and shows the answer once, below the editor. It never touches the main
-conversation — no entry of any kind is written, no message is sent, the main
-run is not interrupted, and the main prompt cache is untouched (a separate
-request with its own small context and `cacheRetention: "none"`; a later
-main turn still reads its cached prefix). Bare `/btw` clears the widget,
+conversation — no message is sent, no entry enters the context or the
+transcript, the main run is not interrupted, and the main prompt cache is
+untouched (a separate request with its own small context and
+`cacheRetention: "none"`; a later main turn still reads its cached prefix).
+The call's usage is booked into the session through `pi.appendUsage` — a
+`usage` entry pi hides from the transcript and the context, counted by the
+footer, `/session` and export headers; it carries the model, the tokens and
+the cost, never the question or the answer. Bare `/btw` clears the widget,
 cancels a pending call, and prints the usage.
 
 - **Input** — the question first, then three fenced blocks the code composes:
@@ -616,7 +626,10 @@ cancels a pending call, and prints the usage.
   hold the next prompt — and the call runs detached under `/btw`'s own
   in-flight slot: a newer `/btw`, a bare `/btw`, or the session's end aborts
   the call in flight and a late answer lands nowhere; the titler's slot is
-  separate and untouched by either.
+  separate and untouched by either. The spend books only while the call is
+  still the slot's: a call cancelled by a newer `/btw`, a bare `/btw`, or the
+  session's end books nothing — its answer lands nowhere either. Every
+  outcome past the deadline or an error still books what it spent.
 - **The widget** — two elements under the key `pi-kit-btw`, placed below the
   editor: a header naming the question (80 chars) with the dismissal hint
   (`bare /btw clears`), then the body — `asking …`, the answer, or the

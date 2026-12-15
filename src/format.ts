@@ -377,15 +377,21 @@ export function draftKeptNote(file: string): string {
 
 // --- session titles -------------------------------------------------------------------------
 
+const SOFT_SECTION_LABEL: Record<SoftSection, string> = { sessionTitle: "session titler", btw: "/btw" };
+
 /** The notify line when a session stays unnamed — the reason names the fix (docs/api.md, Session titles). */
 export function sessionTitleFailedNotice(reason: string): string {
 	return `pi-kit: session title not set — ${reason}`;
 }
 
+/** The notify line when a soft section's background call spent tokens the session could not book — the answer or title itself is unaffected. */
+export function usageFailedNotice(section: SoftSection, reason: string): string {
+	return `pi-kit: ${SOFT_SECTION_LABEL[section]} usage not booked — ${reason}`;
+}
+
 /** The startup notify line for a soft section its config turned off — the diagnostic names the fix (docs/api.md, Configuration). */
 export function sectionOffNotice(section: SoftSection, message: string): string {
-	const label: Record<SoftSection, string> = { sessionTitle: "session titler", btw: "/btw" };
-	return `pi-kit: ${label[section]} off — ${message}`;
+	return `pi-kit: ${SOFT_SECTION_LABEL[section]} off — ${message}`;
 }
 
 // --- /continue ---------------------------------------------------------------------------------

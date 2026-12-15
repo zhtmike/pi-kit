@@ -16,12 +16,13 @@ import * as fs from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import * as path from "node:path";
 import { Type } from "typebox";
-import type { Api, Model } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Model, Usage } from "@earendil-works/pi-ai";
 import { defineTool, isToolCallEventType, type AgentToolResult, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { loadConfig, standingCovers, type BtwConfig, type LoadedConfig, type PiKitConfig, type SessionTitleConfig } from "./config.ts";
 import { classifyCommand } from "./classify.ts";
 import { ALL_ACTIONS, actionOfShape, foldGrants, isApprovalAction, refuseCovered, type ApprovalAction } from "./approvals.ts";
 import { commitDisclosure, commitMessage, identityFrom } from "./identity.ts";
+import { usageRecordFor, type UsageRecord } from "./usage.ts";
 import { findBind, recordBinds, sha256File, spendBind } from "./binds.ts";
 import { ensureClaimAt, selfOf } from "./claimrun.ts";
 import {
@@ -898,7 +899,17 @@ export default function (pi: ExtensionAPI) {
 		);
 	}
 
-	type BtwOutcome = { ok: true; text: string } | { ok: false; kind: "deadline" | "error" | "empty"; detail: string };
+	/** Hands a record to pi.appendUsage; a failure returns its message for the caller's own channel — never a lost answer or title. */
+	const appendUsage = (record: UsageRecord<Usage>): string | undefined => {
+		try {
+			pi.appendUsage(record);
+			return undefined;
+		} catch (e) {
+			return (e as Error).message;
+		}
+	};
+
+	type BtwOutcome = { ok: true; text: string; source?: AssistantMessage } | { ok: false; kind: "deadline" | "error" | "empty"; detail: string; source?: AssistantMessage };
 
 	/**
 	 * The side call: probes first, in parallel, then one model request under the slot's signal. Takes no
@@ -922,14 +933,15 @@ export default function (pi: ExtensionAPI) {
 		} catch (e) {
 			return { ok: false, kind: signal.aborted ? "deadline" : "error", detail: (e as Error).message };
 		}
-		if (result.stopReason === "aborted") return { ok: false, kind: "deadline", detail: "" };
-		if (result.stopReason === "error") return { ok: false, kind: "error", detail: result.errorMessage ?? "" };
+		// Every outcome past the await carries the call's spend — a deadline or an error still cost tokens.
+		if (result.stopReason === "aborted") return { ok: false, kind: "deadline", detail: "", source: result };
+		if (result.stopReason === "error") return { ok: false, kind: "error", detail: result.errorMessage ?? "", source: result };
 		const text = answerText(result.content);
-		return text === "" ? { ok: false, kind: "empty", detail: "" } : { ok: true, text };
+		return text === "" ? { ok: false, kind: "empty", detail: "", source: result } : { ok: true, text, source: result };
 	}
 
 	pi.registerCommand("btw", {
-		description: "Ask one side question out of band — answered once below the editor from a session snapshot, the live status, and GPU/CPU probes; never enters the session",
+		description: "Ask one side question out of band — answered once below the editor from a session snapshot, the live status, and GPU/CPU probes; never enters the conversation",
 		handler: async (args, ctx) => {
 			if (!ctx.hasUI) return;
 			if (args.trim() === "") {
@@ -965,8 +977,23 @@ export default function (pi: ExtensionAPI) {
 				clearTimeout(timer);
 				show(body);
 			};
+			// The spend books only while this call is still the slot's — a cancelled call's answer lands nowhere, and so does its record.
+			const book = (source: AssistantMessage | undefined): void => {
+				const record = source !== undefined && isCurrent() ? usageRecordFor("btw", source) : undefined;
+				if (record === undefined) return;
+				const failed = appendUsage(record);
+				if (failed === undefined) return;
+				try {
+					ui.notify(F.usageFailedNotice("btw", failed), "warning");
+				} catch {
+					/* a replaced session's context — nothing to tell */
+				}
+			};
 			void askBtw(question, snapshot, status, btwModel, registry, cwd, controller.signal).then(
-				(r) => done(r.ok ? r.text : btwFailureLine(r.kind, r.detail, timeoutMs)),
+				(r) => {
+					book(r.source);
+					done(r.ok ? r.text : btwFailureLine(r.kind, r.detail, timeoutMs));
+				},
 				(e: unknown) => done(btwFailureLine("error", (e as Error).message, timeoutMs)),
 			);
 		},
@@ -1018,13 +1045,14 @@ export default function (pi: ExtensionAPI) {
 	let titler: SessionTitleConfig | null = cfg.sessionTitle;
 	let titleModel: Model<Api> | null = null;
 
-	const notify = (ctx: ExtensionContext, reason: string): void => {
+	const warn = (ctx: ExtensionContext, text: string): void => {
 		try {
-			ctx.ui.notify(F.sessionTitleFailedNotice(reason), "warning");
+			ctx.ui.notify(text, "warning");
 		} catch {
 			/* a replaced session's context — nothing to tell */
 		}
 	};
+	const notify = (ctx: ExtensionContext, reason: string): void => warn(ctx, F.sessionTitleFailedNotice(reason));
 
 	pi.on("session_start", (_event, ctx) => {
 		// A soft section's config error is a startup warning, never a fence — the gates read none of these sections.
@@ -1076,6 +1104,12 @@ export default function (pi: ExtensionAPI) {
 		}
 		clearTimeout(timer);
 		if (!settle()) return;
+		// Books before the stop-reason checks: an aborted or failed call spent its tokens all the same.
+		const record = usageRecordFor("session_title", result);
+		if (record !== undefined) {
+			const failed = appendUsage(record);
+			if (failed !== undefined) warn(ctx, F.usageFailedNotice("sessionTitle", failed));
+		}
 		// Live and aborted can only be the deadline: every other abort cleared the handle first.
 		if (result.stopReason === "aborted") {
 			notify(ctx, `the title model (${name}) did not answer within ${section.timeoutMs} ms — raise sessionTitle.timeoutMs or pin a faster model`);

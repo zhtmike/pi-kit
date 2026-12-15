@@ -4,7 +4,7 @@ Guidance for AI agents working in this repository.
 
 ## What this is
 
-`pi-kit` is a personal [pi](https://pi.dev) extensions package (pi ≥ 1.7.0) —
+`pi-kit` is a personal [pi](https://pi.dev) extensions package (pi ≥ 1.8.0) —
 hard-boundary tools for the owner's machines: a checkout claim (one live
 session per git work tree), a git/gh approval floor, review-surface
 scaffolds, a read-only Buildkite build reader, an automatic session
@@ -52,6 +52,7 @@ The full reference never enters context.
 - `src/githelp.ts` — git shells over `pi.exec` (passed in; host-free module) plus draft's lookups (head/base/remote/log-range)
 - `src/status.ts` — the one footer status line, parts merged
 - `src/util.ts` — pure helpers (slugify, shell-path expansion, text clipping)
+- `src/usage.ts` — the records `pi.appendUsage` takes for the titler's and `/btw`'s background spend (pure)
 - `tests/*.test.ts` — plain `node` scripts, no framework; the pure modules under `src/**` import no host package (only `src/index.ts`, the glue entry, does) so the tests run bare
 
 ## Working rules
@@ -67,8 +68,8 @@ The full reference never enters context.
 
 ## Testing
 
-`npm test` (fifteen plain-node suites on the pure cores) and the typecheck gates
-in CI (floor 1.7.0, canary latest). UI/event wiring is proven by live runs —
+`npm test` (sixteen plain-node suites on the pure cores) and the typecheck gates
+in CI (floor 1.8.0, canary latest). UI/event wiring is proven by live runs —
 the proving scenarios live in the repo's design history; when you exercise
 one, record what ran in the PR description. A tool written for a reader
 with no session context proves it before it lands: a fast-model session

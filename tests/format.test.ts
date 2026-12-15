@@ -31,6 +31,7 @@ import {
 	postRepoUnresolvedReason,
 	postThreadAnchors,
 	sessionTitleFailedNotice,
+	usageFailedNotice,
 	uncoveredReason,
 	worktreeNextHint,
 	DIALOG_MAX_ROWS,
@@ -223,6 +224,11 @@ t("post's commit lookup refusal names the sha, the target, gh's status, and GitH
 
 t("the titler's failure notice carries the reason whole — the reason names the fix", () => {
 	assert.equal(sessionTitleFailedNotice("sessionTitle.model 'x/y' is not a known model"), "pi-kit: session title not set — sessionTitle.model 'x/y' is not a known model");
+});
+
+t("a usage-booking failure names the section and carries the reason whole", () => {
+	assert.equal(usageFailedNotice("btw", "pi.appendUsage is not a function"), "pi-kit: /btw usage not booked — pi.appendUsage is not a function");
+	assert.equal(usageFailedNotice("sessionTitle", "session inactive"), "pi-kit: session titler usage not booked — session inactive");
 });
 
 t("a soft section turned off by its config names the section, then carries the diagnostic whole", () => {
