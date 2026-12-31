@@ -48,9 +48,9 @@ export const ASSISTANCE_HEADING_SHAPE = String.raw`#{1,3}\s*AI[- ]assistance\b`;
 
 export const ASSISTANCE_HEADING_RE = new RegExp(String.raw`(^|\n)${ASSISTANCE_HEADING_SHAPE}`, "i");
 
-/** A line that IS a disclosure, anchored at line start (an optional list bullet or emphasis wrap before it): the footer sentence (`AI assistance … was used …`, whatever its purpose), the reply marker, or an assistance heading — a finding that merely mentions assistance is none. */
+/** A line that IS a disclosure, anchored at line start (an optional list bullet or emphasis wrap before it): the footer sentence (`AI assistance … was used …`, whatever its purpose), the wrapped or plain reply/review marker, or an assistance heading — a finding that merely mentions assistance is none. */
 export const DISCLOSURE_LINE_RE = new RegExp(
-	String.raw`^(?:[-*]\s*)?(?:[_*]*AI[- ]assist\w*\b.*\bwas used\b|<sub>AI-assisted reply\b|${ASSISTANCE_HEADING_SHAPE})`,
+	String.raw`^(?:[-*]\s*)?(?:[_*]*AI[- ]assist\w*\b.*\bwas used\b|(?:[_*]*<sub>\s*)?[_*]*AI[- ]assisted\s+(?:reply|review)\b(?:\s*</sub>|\s*[—–:-])|${ASSISTANCE_HEADING_SHAPE})`,
 	"i",
 );
 

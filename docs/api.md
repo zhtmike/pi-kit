@@ -378,14 +378,16 @@ Verdict vocabularies are fixed and kind-scoped: `clean`/`minor`/`blocking`
 serve kind review, `addressed`/`skipped` serve kind reply — a token in the
 wrong kind is an error naming both sets. The tool refuses text it cannot
 attribute (unverifiable agent → error; unverifiable model → parenthetical
-drops). The tool owns every disclosure: a review text or comment body
-carrying a disclosure line — the footer sentence (`AI assistance … was used
-…`, whatever its purpose), a reply
-marker, an assistance heading; a finding that merely mentions assistance is
+drops). The tool owns every disclosure: a review text, comment body, or reply
+`answers`/`verification`/`reason` carrying a disclosure line — the footer
+sentence (`AI assistance … was used …`, whatever its purpose), a reply
+marker (wrapped or plain `AI-assisted reply — …` / `AI-assisted review —
+…`), an assistance heading; a finding that merely mentions assistance is
 not one — refuses naming the line, so the tool's is the only one. A reply
-still ends in its own marker exactly once: a quoted marker is the quoted
-reply's own and never suppresses it, and a reply already ending in its own
-marker never gains a second.
+`quote` is exempt: a quoted reply keeps its own marker. A reply still ends
+in its own marker exactly once: a quoted marker is the quoted reply's own
+and never suppresses it, and a reply already ending in its own marker
+never gains a second.
 
 `repo` (`owner/name`) names a target that is not the session's own —
 fork→upstream posts pass it; an unresolvable target refuses demanding it.

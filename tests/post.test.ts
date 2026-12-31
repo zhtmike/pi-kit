@@ -140,6 +140,8 @@ t("a review text carrying its own disclosure refuses naming the line; a finding 
 		"AI assistance (pi) was used for this review",
 		"_AI assistance (pi, glm) was used for this review._",
 		"<sub>AI-assisted reply — pi (glm-5.3)</sub>",
+		"AI-assisted reply — pi (glm-5.4).",
+		"AI-assisted review — pi (glm-5.4)",
 		"## AI assistance",
 	]) {
 		assert.equal(validatePost(review(`Finding one.\n\n${line}`)).length, 1, line);
@@ -151,6 +153,32 @@ t("a comment body carrying a disclosure refuses naming the marker", () => {
 	assert.deepEqual(validatePost({ kind: "comment", number: 5, body: "Standalone\n\n<sub>AI-assisted reply — pi (glm-5.3)</sub>" }), [
 		"kind 'comment' body carries its own AI-assistance disclosure at line 3 — the tool appends the marker; drop the line",
 	]);
+	assert.deepEqual(validatePost({ kind: "comment", number: 5, body: "Standalone\n\nAI-assisted reply — pi (glm-5.4)." }), [
+		"kind 'comment' body carries its own AI-assistance disclosure at line 3 — the tool appends the marker; drop the line",
+	]);
+});
+
+t("reply fields carrying a disclosure refuse naming the field and line; a quoted marker passes", () => {
+	const reply = (extra: Partial<PostParams>): PostParams => ({
+		kind: "reply",
+		number: 5,
+		inReplyTo: 9,
+		verdict: "addressed",
+		quote: "x",
+		answers: "done",
+		commit: "abc1234",
+		...extra,
+	});
+	assert.deepEqual(validatePost(reply({ answers: "done\n\nAI-assisted reply — pi (glm-5.4)." })), [
+		"kind 'reply' answers carries its own AI-assistance disclosure at line 3 — the tool appends the marker; drop the line",
+	]);
+	assert.deepEqual(validatePost(reply({ verification: "npm test\nAI-assisted review — pi" })), [
+		"kind 'reply' verification carries its own AI-assistance disclosure at line 2 — the tool appends the marker; drop the line",
+	]);
+	assert.deepEqual(validatePost(reply({ verdict: "skipped", commit: undefined, reason: "AI-assisted reply — pi\nbecause" })), [
+		"kind 'reply' reason carries its own AI-assistance disclosure at line 1 — the tool appends the marker; drop the line",
+	]);
+	assert.deepEqual(validatePost(reply({ quote: "> x\nAI-assisted reply — pi (glm-5.3)" })), []);
 });
 
 t("threads: severity required; label one token and unique; cites non-empty; verdict and threads agree", () => {

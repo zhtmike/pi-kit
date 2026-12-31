@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.14.1 — 2026-12-31
+
+The post tool refuses the plain disclosure line agents write before posting.
+
+- **Duplicate disclosure lines.** A reply or comment carrying the repo's
+  recommended plain line (`AI-assisted reply — pi (…)`) passed validation —
+  the detector only matched the `<sub>`-wrapped marker, and reply fields
+  (`answers`, `verification`, `reason`) were never checked — so `post`
+  appended its own marker on top. The detector now matches plain and
+  wrapped reply/review markers, the validator checks reply fields (the
+  quoted original stays exempt), and each posted text ends with one marker.
+- **Tests.** Identity and post suites cover plain and wrapped markers and
+  each reply field; `npm test` and `npx tsc --noEmit` green.
+
 ## 0.14.0 — 2026-12-31
 
 Gh-post flags parse what they mean, and `post` owns the PR draft state.

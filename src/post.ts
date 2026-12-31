@@ -122,7 +122,7 @@ export function parsePullRef(stdout: string): PullRef {
 	return { head: String(v.head), base: String(v.base) };
 }
 
-/** Kind-scope validation errors — requireds, cross-kind params, value forms; each names the param and the kind. The tool owns every disclosure: a review text or comment body carrying its own refuses. Reply's field requireds (commit/reason) fire at compose time in replyText, before the dialog. */
+/** Kind-scope validation errors — requireds, cross-kind params, value forms; each names the param and the kind. The tool owns every disclosure: a review text, comment body, or reply field carrying its own refuses. Reply's field requireds (commit/reason) fire at compose time in replyText, before the dialog. */
 export function validatePost(p: PostParams): string[] {
 	const errs: string[] = [];
 	const need = (cond: boolean, msg: string): void => {
@@ -189,6 +189,13 @@ export function validatePost(p: PostParams): string[] {
 		need(p.verdict !== undefined, "kind 'reply' requires verdict — one of: addressed, skipped");
 		need(p.verdict === undefined || ["addressed", "skipped"].includes(p.verdict), `verdict '${p.verdict}' does not serve kind 'reply' — pick addressed or skipped (clean/minor/blocking serve kind 'review')`);
 		need(p.body === undefined, "kind 'reply' composes its body from quote/answers — pass those, not body");
+		for (const field of ["answers", "verification", "reason"] as const) {
+			const text = p[field];
+			if (text !== undefined) {
+				const line = disclosureLine(text);
+				if (line !== undefined) errs.push(`kind 'reply' ${field} carries its own AI-assistance disclosure at line ${line} — the tool appends the marker; drop the line`);
+			}
+		}
 		if (p.commit !== undefined) {
 			need(COMMIT_SHA_RE.test(p.commit), `commit '${p.commit}' is not a sha — pass the commit's hex sha (7–40 characters; git rev-parse <short> gives the full one)`);
 		}
