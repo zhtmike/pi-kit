@@ -207,29 +207,185 @@ function classifyGit(words: string[]): Classification {
 
 const GH_STATE_WORDS = new Set(["merge", "close", "reopen", "delete", "ready", "archive", "lock", "unlock"]);
 
-function ghBodyArgs(args: string[]): { inline?: boolean; bodyFile?: string; stdin?: boolean } {
-	const out: { inline?: boolean; bodyFile?: string; stdin?: boolean } = {};
+type GhPostSurface = "pr create" | "pr edit" | "pr comment" | "pr review" | "issue create" | "issue edit" | "issue comment";
+type GhFlagKind = "body" | "body-file" | "value" | "bool";
+
+/** Flags common to the gh post surfaces — prose flags stay separate from metadata and uploads. */
+const GH_POST_COMMON_FLAGS: Record<string, GhFlagKind> = {
+	"--body": "body",
+	"-b": "body",
+	"--body-file": "body-file",
+	"-F": "body-file",
+	"--attach": "value",
+	"--title": "value",
+	"-t": "value",
+	"--repo": "value",
+	"-R": "value",
+	"--hostname": "value",
+	"--editor": "bool",
+	"-e": "bool",
+	"--web": "bool",
+	"-w": "bool",
+	"--help": "bool",
+	"-h": "bool",
+};
+
+const GH_POST_COMMENT_FLAGS: Record<string, GhFlagKind> = {
+	"--create-if-none": "bool",
+	"--delete-last": "bool",
+	"--edit-last": "bool",
+	"--yes": "bool",
+};
+
+const GH_POST_EDIT_VALUE_FLAGS: Record<string, GhFlagKind> = {
+	"--add-assignee": "value",
+	"--add-label": "value",
+	"--add-project": "value",
+	"--add-reviewer": "value",
+	"--base": "value",
+	"-B": "value",
+	"--milestone": "value",
+	"-m": "value",
+	"--remove-assignee": "value",
+	"--remove-label": "value",
+	"--remove-project": "value",
+	"--remove-reviewer": "value",
+};
+
+const GH_POST_FLAGS: Record<GhPostSurface, Record<string, GhFlagKind>> = {
+	"pr create": {
+		...GH_POST_COMMON_FLAGS,
+		"--assignee": "value",
+		"-a": "value",
+		"--base": "value",
+		"-B": "value",
+		"--draft": "bool",
+		"-d": "bool",
+		"--dry-run": "bool",
+		"--fill": "bool",
+		"-f": "bool",
+		"--fill-first": "bool",
+		"--fill-verbose": "bool",
+		"--head": "value",
+		"-H": "value",
+		"--label": "value",
+		"-l": "value",
+		"--milestone": "value",
+		"-m": "value",
+		"--no-maintainer-edit": "bool",
+		"--project": "value",
+		"-p": "value",
+		"--recover": "value",
+		"--reviewer": "value",
+		"-r": "value",
+		"--template": "value",
+		"-T": "value",
+	},
+	"pr edit": {
+		...GH_POST_COMMON_FLAGS,
+		...GH_POST_EDIT_VALUE_FLAGS,
+		"--remove-milestone": "bool",
+	},
+	"pr comment": { ...GH_POST_COMMON_FLAGS, ...GH_POST_COMMENT_FLAGS },
+	"pr review": {
+		...GH_POST_COMMON_FLAGS,
+		"--approve": "bool",
+		"-a": "bool",
+		"--comment": "bool",
+		"-c": "bool",
+		"--request-changes": "bool",
+		"-r": "bool",
+	},
+	"issue create": {
+		...GH_POST_COMMON_FLAGS,
+		"--assignee": "value",
+		"-a": "value",
+		"--blocked-by": "value",
+		"--blocking": "value",
+		"--label": "value",
+		"-l": "value",
+		"--milestone": "value",
+		"-m": "value",
+		"--parent": "value",
+		"--project": "value",
+		"-p": "value",
+		"--recover": "value",
+		"--template": "value",
+		"-T": "value",
+		"--type": "value",
+	},
+	"issue edit": {
+		...GH_POST_COMMON_FLAGS,
+		...GH_POST_EDIT_VALUE_FLAGS,
+		"--add-blocked-by": "value",
+		"--add-blocking": "value",
+		"--add-sub-issue": "value",
+		"--parent": "value",
+		"--remove-blocked-by": "value",
+		"--remove-blocking": "value",
+		"--remove-milestone": "bool",
+		"--remove-parent": "bool",
+		"--remove-sub-issue": "value",
+		"--remove-type": "bool",
+		"--type": "value",
+	},
+	"issue comment": { ...GH_POST_COMMON_FLAGS, ...GH_POST_COMMENT_FLAGS },
+};
+
+interface GhBodyArgs {
+	inline?: boolean;
+	bodyFile?: string;
+	stdin?: boolean;
+	unknown: string[];
+	bools: Record<string, boolean>;
+}
+
+function ghBodyArgs(surface: GhPostSurface, args: string[]): GhBodyArgs {
+	const table = GH_POST_FLAGS[surface];
+	const out: GhBodyArgs = { unknown: [], bools: {} };
 	for (let i = 0; i < args.length; i++) {
-		const a = args[i];
-		if (a === "--body" || a === "-b") out.inline = true;
-		else if (a.startsWith("--body=")) out.inline = true;
-		else if (a === "--body-file" || a === "-F") {
-			const v = args[i + 1];
-			if (v === undefined || v === "-") out.stdin = true;
-			else out.bodyFile = v;
-			i++;
-		} else if (a.startsWith("--body-file=")) {
-			const v = a.slice("--body-file=".length);
-			if (v === "") out.stdin = true;
-			else if (v === "-") out.stdin = true;
-			else out.bodyFile = v;
+		const raw = args[i];
+		if (raw === "--") break;
+		if (!raw.startsWith("-") || raw === "-") continue;
+		let flag = raw;
+		let inlineValue: string | undefined;
+		const eq = raw.indexOf("=");
+		if (eq > 0) {
+			flag = raw.slice(0, eq);
+			inlineValue = raw.slice(eq + 1);
 		}
+		const kind = table[flag];
+		if (kind === undefined) {
+			out.unknown.push(flag);
+			continue;
+		}
+		if (kind === "bool") {
+			out.bools[flag] = inlineValue === undefined || (inlineValue !== "false" && inlineValue !== "0");
+			continue;
+		}
+		if (kind === "body") {
+			out.inline = true;
+			if (inlineValue === undefined) i++;
+			continue;
+		}
+		if (kind === "body-file") {
+			const v = inlineValue !== undefined ? inlineValue : args[i + 1];
+			if (inlineValue === undefined) i++;
+			if (v === undefined || v === "" || v === "-") out.stdin = true;
+			else out.bodyFile = v;
+			continue;
+		}
+		if (inlineValue === undefined) i++; // metadata/upload value — never prose
 	}
 	return out;
 }
 
 function ghPostRefusal(what: string): string {
 	return `${what} with inline --body (or stdin/heredoc/pipe) is refused — post it via the post tool, or write it to a file, bind it (bind kind post), then re-post with --body-file <file>.`;
+}
+
+function ghUnknownPostFlag(what: string, flag: string): string {
+	return `${what} carries unknown flag '${flag}' — the guard does not model it and cannot tell whether it posts text; post the text via the post tool, or drop the flag.`;
 }
 
 function classifyGh(words: string[]): Classification {
@@ -301,11 +457,12 @@ function classifyGh(words: string[]): Classification {
 			return refuse(`gh ${sub} ${verb}`, `gh ${sub} ${verb} changes PR/issue state — refuse-tier for agents; ask the user to do it.`);
 		}
 		if (verb === "review") {
-			if (args.includes("--approve") || args.includes("--request-changes")) {
+			const b = ghBodyArgs("pr review", args);
+			if (b.bools["--approve"] === true || b.bools["-a"] === true || b.bools["--request-changes"] === true || b.bools["-r"] === true) {
 				return refuse("gh pr review", "gh pr review --approve/--request-changes posts a review verdict — refuse-tier for agents; post findings as comments (post kind review — COMMENT event only).");
 			}
-			if (args.includes("--comment")) {
-				const b = ghBodyArgs(args);
+			if (b.unknown.length > 0) return refuse("gh pr review", ghUnknownPostFlag("gh pr review", b.unknown[0]));
+			if (b.bools["--comment"] === true || b.bools["-c"] === true) {
 				if (b.inline) return refuse("gh pr review", ghPostRefusal("gh pr review --comment"));
 				if (b.stdin) return refuse("gh pr review", ghPostRefusal("gh pr review --comment"));
 				if (b.bodyFile) return { tier: "ask", shape: "gh comment", bodyFile: b.bodyFile };
@@ -314,14 +471,17 @@ function classifyGh(words: string[]): Classification {
 			return allow("gh pr review");
 		}
 		if (verb === "comment") {
-			const b = ghBodyArgs(args);
+			const b = ghBodyArgs(`${sub} comment` as GhPostSurface, args);
+			if (b.unknown.length > 0) return refuse(`gh ${sub} comment`, ghUnknownPostFlag(`gh ${sub} comment`, b.unknown[0]));
 			if (b.inline) return refuse(`gh ${sub} comment`, ghPostRefusal(`gh ${sub} comment`));
 			if (b.stdin) return refuse(`gh ${sub} comment`, ghPostRefusal(`gh ${sub} comment`));
 			if (b.bodyFile) return { tier: "ask", shape: "gh comment", bodyFile: b.bodyFile };
 			return { tier: "ask", shape: "gh comment", noBody: true };
 		}
 		if (verb === "create" || verb === "edit") {
-			const b = ghBodyArgs(args);
+			const surface = `${sub} ${verb}` as GhPostSurface;
+			const b = ghBodyArgs(surface, args);
+			if (b.unknown.length > 0) return refuse(`gh ${sub} ${verb}`, ghUnknownPostFlag(`gh ${sub} ${verb}`, b.unknown[0]));
 			if (b.inline) return refuse(`gh ${sub} ${verb}`, ghPostRefusal(`gh ${sub} ${verb}`));
 			if (b.stdin) return refuse(`gh ${sub} ${verb}`, ghPostRefusal(`gh ${sub} ${verb}`));
 			if (b.bodyFile) return { tier: "ask", shape: sub === "pr" && verb === "create" ? "gh pr create" : sub === "pr" ? "gh pr edit" : "gh comment", bodyFile: b.bodyFile };

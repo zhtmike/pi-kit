@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.14.0 — 2026-12-31
+
+Gh-post flags parse what they mean, and `post` owns the PR draft state.
+
+- **A bound `--body-file` no longer fails silently.** The gh-post guards
+  now parse each post surface's flags: `--body`/`--body-file` carry prose,
+  metadata flags and `--attach <file>` (an upload) ride along without
+  affecting the bind, an unknown flag refuses naming itself instead of
+  falling through to "has no bind record", and `gh pr review`'s short
+  verdict/comment flags (`-a`/`-r`/`-c`) classify like their long forms.
+  The bind check also names the real cause when the body file cannot be
+  read, the directory is not a git work tree, or the bind record is
+  corrupt, and `bind kind=post` resolves a relative `path` against
+  `targetDir`/the session cwd rather than the process cwd.
+- **Draft PRs.** `post` kind `pr` takes `draft`: on create, `draft: true`
+  posts a draft PR; on edit, `draft: true` converts a ready PR to draft and
+  `draft: false` marks a draft ready for review (the mutation runs after a
+  pre-ask state read, which refuses when the PR already holds the requested
+  state; `draft` is exclusive with title/body on edit, and base/head refuse
+  on edit). Both ride the `pr` approval action like PR create/edit; bash
+  `gh pr ready` stays refuse-tier.
+- **Tests.** The classify, post, and format suites cover the flag parse,
+  bind-check reasons, and draft transition requests; `npm test` and
+  `npx tsc --noEmit` green.
+
 ## 0.13.1 — 2026-12-15
 
 State that outlived a session switch — found auditing pi-kit for the

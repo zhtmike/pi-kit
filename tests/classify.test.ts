@@ -216,8 +216,13 @@ t("gh state changes refuse: merge/close/reopen/ready/issue delete", () => {
 });
 t("gh pr review --approve/--request-changes refuse; --comment stays ask", () => {
 	check("gh pr review 12 --approve", "refuse");
+	check("gh pr review 12 -a", "refuse");
 	check("gh pr review 12 --request-changes", "refuse");
+	check("gh pr review 12 -r", "refuse");
 	check("gh pr review 12 --comment --body-file f.md", "ask");
+	check("gh pr review 12 -c --body-file f.md", "ask");
+	check("gh pr review 12 -c --body inline", "refuse");
+	check("gh pr review 12 --approve=false --comment --body-file f.md", "ask");
 });
 t("gh api POST to merge/close paths refuses; graphql mutation refuses", () => {
 	check("gh api -X PUT repos/o/r/pulls/12/merge", "refuse");
@@ -236,6 +241,37 @@ t("gh posts: inline --body and --body-file - refuse naming --body-file", () => {
 	check("gh pr comment 12 --body-file -", "refuse");
 	check("gh pr create --title x --body 'inline'", "refuse");
 	check("gh pr edit 12 --body 'inline'", "refuse");
+});
+t("gh posts model --attach and metadata flags without losing the bound body file", () => {
+	for (const [cmd, shape] of [
+		["gh pr comment 14 --repo zhtmike/verl-omni --body-file notes.md --attach 'curve.png#Reward curve'", "gh comment"],
+		["gh pr create --title x --draft --body-file pr_draft.md --attach './login.png#The login error state'", "gh pr create"],
+		["gh pr edit 12 --body-file f.md --attach a.png --add-label bug", "gh pr edit"],
+		["gh issue create --title x --body-file f.md --attach a.png --label bug", "gh comment"],
+		["gh issue comment 12 --body-file f.md --attach a.png", "gh comment"],
+		["gh pr review 12 --comment --body-file f.md --attach a.png", "gh comment"],
+	] as const) {
+		const c = classifyCommand(cmd);
+		if (c.tier !== "ask" || c.shape !== shape || c.bodyFile !== (cmd.includes("pr_draft.md") ? "pr_draft.md" : cmd.includes("notes.md") ? "notes.md" : "f.md")) throw new Error(`${cmd}: ${JSON.stringify(c)}`);
+	}
+	// --flag=value forms and --attach without a body file (bind-free upload)
+	const eq = classifyCommand("gh pr comment 12 --body-file=notes.md --attach='a.png#x y'");
+	if (eq.tier !== "ask" || eq.bodyFile !== "notes.md") throw new Error(JSON.stringify(eq));
+	const uploadOnly = classifyCommand("gh pr comment 12 --attach a.png");
+	if (uploadOnly.tier !== "ask" || uploadOnly.noBody !== true) throw new Error(JSON.stringify(uploadOnly));
+});
+t("gh posts refuse an unknown flag naming it — never as a missing bind", () => {
+	for (const cmd of [
+		"gh pr comment 12 --body-file f.md --future-flag x",
+		"gh pr create --title x --body-file f.md --future-flag=x",
+		"gh issue edit 3 --body-file f.md -Z",
+		"gh pr review 12 --comment --body-file f.md --future-flag",
+	]) {
+		const c = classifyCommand(cmd);
+		if (c.tier !== "refuse" || !/unknown flag/.test(c.reason ?? "") || /has no bind record/.test(c.reason ?? "")) throw new Error(`${cmd}: ${JSON.stringify(c)}`);
+	}
+	const named = classifyCommand("gh pr comment 12 --body-file f.md --future-flag x");
+	if (!/--future-flag/.test(named.reason ?? "")) throw new Error(JSON.stringify(named));
 });
 
 // --- self-match guard ----------------------------------------------------------------------
