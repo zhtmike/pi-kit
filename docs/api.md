@@ -145,9 +145,12 @@ Closing rules: anything that changes PR/issue state or posts a review verdict
 is refuse. A gh post carrying prose is ask **only** with `--body-file` of a
 [bound](#tool-bind) file (the `post` tool is the bind-free route — the text
 rides the call); inline `--body`, heredocs, and pipes
-(`--body-file -`) are refuse naming `--body-file`; `--title` is metadata (no
-bind). Any `-f`/`-F` makes `gh api` a POST regardless of `-X`. Compound
-commands evaluate per segment, most-restrictive-wins; a heredoc body is
+(`--body-file -`) are refuse naming `--body-file`. The post surfaces parse
+their flags: metadata and `--attach <file>` (an upload, never prose) ride
+along without affecting the bind, and an unknown flag refuses naming itself
+rather than surfacing as a missing bind. Any `-f`/`-F` makes `gh api` a POST
+regardless of `-X`. Compound commands evaluate per segment,
+most-restrictive-wins; a heredoc body is
 stdin data — swallowed whole unless the receiver is a shell (`bash`/`sh`/
 `zsh`/`dash`/`ksh`), whose body keeps classifying segment by segment —
 an unclosed quote inside such a body (an apostrophe in a comment, say)
@@ -225,7 +228,7 @@ unbound refusal says so). Rows are hash-keyed; stale unspent rows
 accumulate harmlessly.
 
 - kind `tree`: `git write-tree` of the index, re-verified by `commit` immediately before it commits.
-- kind `post`: sha256 of the file at `path` — the `--body-file` of the coming gh post. The `post` tool records no row — its call's own bytes are the record.
+- kind `post`: sha256 of the file at `path` (relative paths resolve against `targetDir`, else the session's cwd) — the `--body-file` of the coming gh post. The `post` tool records no row — its call's own bytes are the record.
 
 ### Tool `commit`
 
@@ -299,9 +302,11 @@ land.
 One call composes and posts to GitHub through the user's authenticated `gh`
 (pi-kit opens no connection of its own for it). The review event is pinned to
 `COMMENT` — post never submits an approve or request-changes verdict and
-never merges/closes/reopens/marks ready: those stay refuse-tier, user-only.
-The standardized summary verdicts are prose inside a comment review, never
-GitHub states — accepting or rejecting a PR remains a human action.
+never merges/closes/reopens: those stay refuse-tier, user-only. Draft state
+is part of the PR compose surface (kind `pr` `draft`), gated with `pr`;
+bash `gh pr ready` stays refuse-tier. The standardized summary verdicts are
+prose inside a comment review, never GitHub states — accepting or rejecting
+a PR remains a human action.
 
 - kind `review`: `number`, `verdict` (`clean` — "no findings" / `minor` —
   "no blocking findings; everything below is cleanup-grade" / `blocking` —
@@ -359,11 +364,15 @@ GitHub states — accepting or rejecting a PR remains a human action.
   refuses naming the repo.
   Lands in the thread it answers — never as a top-level comment.
 - kind `pr`: create (`title`, `body`, optional `base`/`head` — `owner:branch`
-  for fork PRs; defaults: the remote HEAD branch / the current branch) or
-  edit (`number` plus `title` and/or `body` — the body-sync flow). The draft
-  envelope applies at the posting boundary: a body missing the template's
-  pinned headings or the AI-assistance section refuses — draft is the
-  composer.
+  for fork PRs; defaults: the remote HEAD branch / the current branch;
+  `draft: true` opens it as a draft), or edit (`number` plus `title` and/or
+  `body` — the body-sync flow — or `draft` alone: `true` converts a ready PR
+  to draft, `false` marks a draft ready for review; `base`/`head` stay
+  create-only). A draft-state edit reads the PR before the ask, refuses
+  when it already holds the requested state, and posts the conversion
+  mutation. The draft envelope applies at the posting boundary: a body
+  missing the template's pinned headings or the AI-assistance section
+  refuses — draft is the composer.
 
 Verdict vocabularies are fixed and kind-scoped: `clean`/`minor`/`blocking`
 serve kind review, `addressed`/`skipped` serve kind reply — a token in the
@@ -388,11 +397,13 @@ the existing ladder (standing allow keyed on the target repo, session grant,
 dialog; headless refuses naming standingAllows). The tier is a deliberate
 widening, not a side effect: the raw `gh api` reviews endpoint stays refuse
 (it can carry verdict states); post's payload structurally cannot, so it
-rides the ask ladder. post takes no checkout claim (it writes nothing
-local) and records no bind row — the gate works in any repo, including
-trees where `.pi/` is not ignored. Refuses at thinking off/minimal/low (a
-low-thinking poster publishes nothing unverified) and in dispatched lanes
-(the parent presents, takes the approval, and posts).
+rides the ask ladder, and the draft-state mutations ride the same `pr`
+action as PR create/edit while the bash state verbs stay refuse. post takes
+no checkout claim (it writes nothing local) and records no bind row — the
+gate works in any repo, including trees where `.pi/` is not ignored. Refuses
+at thinking off/minimal/low (a low-thinking poster publishes nothing
+unverified) and in dispatched lanes (the parent presents, takes the
+approval, and posts).
 
 ### Tool `buildkite`
 

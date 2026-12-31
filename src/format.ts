@@ -104,6 +104,11 @@ export function postBindRefusal(file: string): string {
 	);
 }
 
+/** The bind check could not run — name the real cause instead of reporting a missing bind. */
+export function postBindCheckFailedReason(file: string, detail: string): string {
+	return `gh post refused — --body-file ${file} could not be bind-checked: ${detail}`;
+}
+
 export function uncoveredReason(cmd: string, suggestion: string): string {
 	return `not covered: ${cmd}. Ask-tier shapes need a standing allow, a session approval, or the interactive dialog — headless runs get none of the dialog.${suggestion}`;
 }
@@ -288,6 +293,13 @@ export function postCommitUnresolvedReason(commit: string, target: string, exitC
 /** post's PR-body refusal — draft is the composer that guarantees the disclosure. */
 export function postPrNoAssistanceReason(): string {
 	return "the PR body carries no AI-assistance section — draft composes and checks it; run draft (it appends or requires the section), then post the checked body";
+}
+
+/** post's draft-state no-op — the PR already holds the requested draft state. */
+export function postPrDraftNoopReason(number: number, draft: boolean): string {
+	return draft
+		? `PR #${number} is already a draft — nothing to convert; no post needed`
+		: `PR #${number} is already ready for review — nothing to convert; no post needed`;
 }
 
 /** post's diffed-anchor refusal (kind review, before the approval dialog) — GitHub threads diffed files only. */

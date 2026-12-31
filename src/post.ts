@@ -1,10 +1,11 @@
 /**
  * The post tool's pure core — parameter validation, the composed review
- * texts, and the REST payload each kind submits. post is the single review
- * surface: it composes (verdict line, reply shape, disclosures) and
- * delivers. The review event is pinned to COMMENT: the tool never approves
- * or rejects a PR (no verdict state, no state verb — those stay
- * refuse-tier in the bash floor, user-only). Pure: no host imports.
+ * texts, and the REST and draft-state GraphQL payloads each kind submits.
+ * post is the single review surface: it composes (verdict line, reply shape,
+ * disclosures) and delivers. The review event is pinned to COMMENT: the tool
+ * never approves or rejects a PR (no verdict state; merge/close/reopen stay
+ * refuse-tier in the bash floor, user-only), while draft-state edits ride the
+ * pr gate. Pure: no host imports.
  */
 
 import { appendMarker, commentText, parseCites, replyText, summaryText, templateHeadings, type SummaryVerdict } from "./envelopes.ts";
@@ -64,6 +65,10 @@ export interface PostParams {
 	base?: string;
 	/** kind pr create: head — "branch", or "owner:branch" for fork PRs. */
 	head?: string;
+	/** kind pr create: open as a draft. kind pr edit: true converts to draft, false marks ready for review. */
+	draft?: boolean;
+	/** Tool-set, never a schema param: the target PR's GraphQL node id, resolved before the ask when kind pr edit changes draft state. */
+	pullNodeId?: string;
 }
 
 export interface PostRequest {
@@ -81,6 +86,26 @@ const COMMIT_URL_RE = /^https?:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/commit\/[0-9a-f]{4
 export interface PullRef {
 	head: string;
 	base: string;
+}
+
+/** The target PR's node id and current draft state — what a draft-state conversion checks before the ask. */
+export interface PullState {
+	nodeId: string;
+	draft: boolean;
+}
+
+/** `gh api repos/<o>/<r>/pulls/<n> --jq '{node_id, draft}'` — the node id and draft state; anything else names the target and itself. */
+export function parsePullState(stdout: string, target: string): PullState {
+	let v: { node_id?: unknown; draft?: unknown };
+	try {
+		v = JSON.parse(stdout);
+	} catch (e) {
+		throw new Error(`the pulls endpoint returned no node_id and draft for ${target}: ${stdout.trim().slice(0, 200) || "(empty output)"} — re-run post`, { cause: e });
+	}
+	if (typeof v?.node_id !== "string" || v.node_id === "" || typeof v?.draft !== "boolean") {
+		throw new Error(`the pulls endpoint returned no node_id and draft for ${target}: ${stdout.trim().slice(0, 200) || "(empty output)"} — re-run post`);
+	}
+	return { nodeId: v.node_id, draft: v.draft };
 }
 
 /** `gh api repos/<o>/<r>/pulls/<n> --jq '{head: .head.sha, base: .base.repo.html_url}'` — the head sha and the repo page; anything else names itself. */
@@ -187,6 +212,7 @@ export function validatePost(p: PostParams): string[] {
 	}
 	need(p.commitUrl === undefined, "commitUrl is the tool's — pass commit (the sha) and the tool resolves the link");
 	need(p.blobBase === undefined, "blobBase is the tool's — pass cites (path or path:line) and the tool resolves the links");
+	need(p.pullNodeId === undefined, "pullNodeId is the tool's — pass number and draft; the tool resolves the PR's node id");
 	need(p.inReplyTo === undefined || p.kind === "reply", "inReplyTo serves kind 'reply' only");
 	const replyParams = [p.quote, p.answers, p.commit, p.verification, p.reason];
 	if (p.kind !== "reply" && replyParams.some((v) => v !== undefined)) {
@@ -198,14 +224,20 @@ export function validatePost(p: PostParams): string[] {
 		need(p.verdict === undefined, "kind 'pr' takes no verdict");
 		need(p.title === undefined || p.title.trim() !== "", "kind 'pr' refuses an empty title — pass the title or drop the param");
 		need(p.body === undefined || p.body.trim() !== "", "kind 'pr' refuses an empty body — pass the body or drop the param");
+		need(p.draft === undefined || typeof p.draft === "boolean", "draft must be true or false");
 		if (p.number === undefined) {
 			need(p.title !== undefined && p.title.trim() !== "", "kind 'pr' create requires title");
 			need(p.body !== undefined && p.body.trim() !== "", "kind 'pr' create requires body (draft composes and checks it)");
 		} else {
-			need((p.title !== undefined && p.title.trim() !== "") || (p.body !== undefined && p.body.trim() !== ""), "kind 'pr' edit requires title or body (or both)");
+			need(
+				(p.title !== undefined && p.title.trim() !== "") || (p.body !== undefined && p.body.trim() !== "") || p.draft !== undefined,
+				"kind 'pr' edit requires title, body, or draft",
+			);
+			need(p.draft === undefined || (p.title === undefined && p.body === undefined), "kind 'pr' edit takes draft alone or title/body — make a separate post for each change");
+			need(p.base === undefined && p.head === undefined, "base/head serve kind 'pr' create only — drop them or create a new PR");
 		}
 	} else {
-		need(p.title === undefined && p.base === undefined && p.head === undefined, "title/base/head serve kind 'pr' only");
+		need(p.title === undefined && p.base === undefined && p.head === undefined && p.draft === undefined, "title/base/head/draft serve kind 'pr' only");
 	}
 	return errs;
 }
@@ -348,7 +380,7 @@ export function githubErrorMessage(stdout: string): string | undefined {
 	return parts.length === 0 ? undefined : parts.join(" — ");
 }
 
-/** The exact REST call each kind makes; texts compose here — verdict line, reply shape, disclosures. */
+/** The exact request each kind makes; texts compose here — verdict line, reply shape, disclosures, draft transitions. */
 export function postRequest(p: PostParams, repo: { owner: string; name: string }, id: Identity): PostRequest {
 	const base = `repos/${repo.owner}/${repo.name}`;
 	switch (p.kind) {
@@ -378,12 +410,47 @@ export function postRequest(p: PostParams, repo: { owner: string; name: string }
 			};
 		case "pr": {
 			if (p.number !== undefined) {
+				if (p.draft !== undefined) {
+					if (p.pullNodeId === undefined) throw new Error("kind 'pr' edit with draft needs pullNodeId — the tool resolves the PR's node id before posting");
+					const query = p.draft
+						? "mutation($id: ID!) { convertPullRequestToDraft(input: { pullRequestId: $id }) { pullRequest { url isDraft } } }"
+						: "mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { url isDraft } } }";
+					return { method: "POST", path: "graphql", payload: { query, variables: { id: p.pullNodeId } } };
+				}
 				const payload: Record<string, unknown> = {};
 				if (p.title !== undefined) payload.title = p.title;
 				if (p.body !== undefined) payload.body = p.body;
 				return { method: "PATCH", path: `${base}/pulls/${p.number}`, payload };
 			}
-			return { method: "POST", path: `${base}/pulls`, payload: { title: p.title!, head: p.head!, base: p.base!, body: p.body! } };
+			const payload: Record<string, unknown> = { title: p.title!, head: p.head!, base: p.base!, body: p.body! };
+			if (p.draft === true) payload.draft = true;
+			return { method: "POST", path: `${base}/pulls`, payload };
 		}
 	}
+}
+
+/** The posted URL from gh's response: a REST `html_url`, or the GraphQL mutation's pullRequest.url — errors and missing fields name the target and themselves. */
+export function parsePostUrl(req: PostRequest, stdout: string, target: string): string {
+	let resp: unknown;
+	try {
+		resp = JSON.parse(stdout);
+	} catch (e) {
+		throw new Error(`gh api for ${target} returned unparseable output: ${stdout.slice(0, 200)}`, { cause: e });
+	}
+	if (req.path === "graphql") {
+		const r = resp !== null && typeof resp === "object" ? (resp as Record<string, unknown>) : {};
+		const errors = Array.isArray(r.errors) ? r.errors : [];
+		if (errors.length > 0) {
+			const message = errors.map((e) => (e !== null && typeof e === "object" && typeof (e as { message?: unknown }).message === "string" ? (e as { message: string }).message : JSON.stringify(e))).join("; ");
+			throw new Error(`gh api graphql for ${target} returned errors: ${message.slice(0, 500)}`);
+		}
+		const data = r.data !== null && typeof r.data === "object" ? Object.values(r.data as Record<string, unknown>)[0] : undefined;
+		const pr = data !== null && typeof data === "object" ? (data as Record<string, unknown>).pullRequest : undefined;
+		const url = pr !== null && typeof pr === "object" ? (pr as Record<string, unknown>).url : undefined;
+		if (typeof url !== "string" || url === "") throw new Error(`gh api graphql for ${target} succeeded but no pull request url came back: ${stdout.slice(0, 200)}`);
+		return url;
+	}
+	const r = resp !== null && typeof resp === "object" ? (resp as { html_url?: unknown }) : {};
+	if (typeof r.html_url !== "string" || r.html_url === "") throw new Error(`gh api for ${target} succeeded but no html_url came back: ${JSON.stringify(resp).slice(0, 200)}`);
+	return r.html_url;
 }

@@ -39,7 +39,7 @@ import {
 	type ExecFn,
 } from "./githelp.ts";
 import { checkDraft, isGithubHost, parseRemoteUrl, readTemplate } from "./envelopes.ts";
-import { anchorsOutsideDiff, checkPrBody, parseCommitUrl, parseDiffedFiles, parsePullRef, postRequest, settleAnchors, validatePost, type AnchorMove, type PostComment, type PostParams } from "./post.ts";
+import { anchorsOutsideDiff, checkPrBody, parseCommitUrl, parseDiffedFiles, parsePostUrl, parsePullRef, parsePullState, postRequest, settleAnchors, validatePost, type AnchorMove, type PostComment, type PostParams } from "./post.ts";
 import { setStatusPart, bindStatusSink } from "./status.ts";
 import { atProcessExit, readStamp, stampPath, unlinkIfOurs } from "./stamp.ts";
 import { cleanTitle, firstUserPrompt, resolveTitleModel, titleRequest } from "./title.ts";
@@ -241,7 +241,10 @@ export default function (pi: ExtensionAPI) {
 				if (UNEXPANDED_RE.test(expandShellPath(c.bodyFile, homedir(), process.env))) {
 					return { block: true, reason: `--body-file '${c.bodyFile}' did not fully expand (unset variable or unsupported form) — name the file absolutely` };
 				}
-				if (!coarse && !(await checkPostBind(dir, c.bodyFile))) return { block: true, reason: F.postBindRefusal(c.bodyFile) };
+				if (!coarse) {
+					const bind = await checkPostBind(dir, c.bodyFile);
+					if (!bind.ok) return { block: true, reason: bind.reason };
+				}
 			}
 			// push resolves an owner; non-owner and unparseable targets refuse without a dialog (the coarse grant overrides).
 			if (c.shape === "git push" && !coarse) {
@@ -291,14 +294,25 @@ export default function (pi: ExtensionAPI) {
 		}
 	});
 
-	async function checkPostBind(dir: string, file: string): Promise<boolean> {
+	async function checkPostBind(dir: string, file: string): Promise<{ ok: true } | { ok: false; reason: string }> {
 		const rootDir = await gitRootOf(exec, dir);
-		if (rootDir === null) return false;
+		if (rootDir === null) {
+			return {
+				ok: false,
+				reason: F.postBindCheckFailedReason(file, `${dir} is not inside a git work tree — run the gh post from inside the target repository, or post the text via the post tool`),
+			};
+		}
+		const target = path.resolve(dir, expandShellPath(file, homedir(), process.env));
+		let hash: string;
 		try {
-			const hash = sha256File(path.resolve(dir, expandShellPath(file, homedir(), process.env)));
-			return findBind(rootDir, "post", hash, "") !== undefined;
-		} catch {
-			return false;
+			hash = sha256File(target);
+		} catch (e) {
+			return { ok: false, reason: F.postBindCheckFailedReason(file, `cannot read ${target}: ${(e as Error).message} — fix the --body-file path, or post the text via the post tool`) };
+		}
+		try {
+			return findBind(rootDir, "post", hash, "") !== undefined ? { ok: true } : { ok: false, reason: F.postBindRefusal(file) };
+		} catch (e) {
+			return { ok: false, reason: F.postBindCheckFailedReason(file, `the bind record under ${rootDir} is unusable: ${(e as Error).message}; fix it, or post the text via the post tool`) };
 		}
 	}
 
@@ -442,7 +456,7 @@ export default function (pi: ExtensionAPI) {
 				hash = await writeTree(exec, treeRoot);
 			} else {
 				if (params.path === undefined) throw new Error("kind 'post' requires 'path' — the file the coming gh post reads via --body-file");
-				const p = path.resolve(params.path);
+				const p = path.resolve(startDir, params.path);
 				if (!fs.existsSync(p)) throw new Error(`no such file: ${p} — write the post text, then bind it`);
 				hash = sha256File(p);
 			}
@@ -625,7 +639,7 @@ export default function (pi: ExtensionAPI) {
 		label: "Post to GitHub",
 		description:
 			"One call composes and posts to GitHub via the user's gh CLI: a review (kind review — COMMENT event only, inline threads; it can never approve or request changes), " +
-			"a PR/issue comment, a reply in a review thread, or a PR (create, or edit with number). " +
+			"a PR/issue comment, a reply in a review thread, or a PR (create — draft: true opens it as a draft — or edit with number: title/body, or draft: true/false to convert the draft state). " +
 			"Present the texts in the conversation and post the same structured inputs — composition is deterministic. " +
 			"Gated on the comment/pr actions — no claim, no bind file, works in any repo.",
 		parameters: Type.Object({
@@ -662,6 +676,7 @@ export default function (pi: ExtensionAPI) {
 			title: Type.Optional(Type.String({ description: "kind pr: the title" })),
 			base: Type.Optional(Type.String({ description: "kind pr create: base branch (default: the remote HEAD branch)" })),
 			head: Type.Optional(Type.String({ description: "kind pr create: head — 'branch', or 'owner:branch' for fork PRs (default: the current branch)" })),
+			draft: Type.Optional(Type.Boolean({ description: "kind pr: create — true opens a draft PR; edit (number, without title/body) — true converts a ready PR to draft, false marks a draft ready for review" })),
 		}),
 
 		async execute(_id, params, _signal, _onUpdate, ctx) {
@@ -743,6 +758,14 @@ export default function (pi: ExtensionAPI) {
 					// Outside any tree the documented fallback applies — the same default draft uses when the remote ref is unknown.
 					p.base = p.base ?? (treeRoot === null ? "main" : await defaultBase(exec, treeRoot));
 				}
+				if (params.number !== undefined && params.draft !== undefined) {
+					const pullPath = `repos/${owner}/${repoName}/pulls/${params.number}`;
+					const r = await pi.exec("gh", ["api", pullPath, "--jq", "{node_id, draft}"], { timeout: 60_000 });
+					if (r.code !== 0) throw new Error(F.postGhFailedReason("GET", pullPath, r.code, r.stderr, r.stdout, 0));
+					const state = parsePullState(r.stdout, target);
+					if (state.draft === params.draft) throw new Error(F.postPrDraftNoopReason(params.number, params.draft));
+					p.pullNodeId = state.nodeId;
+				}
 			}
 
 			const identity = identityFrom(cfg.agentName, ctx.model as any);
@@ -753,9 +776,15 @@ export default function (pi: ExtensionAPI) {
 				p.kind === "review"
 					? `summary ${String(req.payload.body).length} chars + ${threads.length} inline threads${anchors !== "" ? ` (${anchors})` : ""}`
 					: p.kind === "pr" && p.number === undefined
-						? `PR created: ${p.title}`
+						? `PR created${p.draft === true ? " as draft" : ""}: ${p.title}`
 						: p.kind === "pr"
-							? `PR edit: ${[p.title !== undefined ? `title ${p.title.length} chars` : null, p.body !== undefined ? `body ${p.body.length} chars` : null].filter((s) => s !== null).join(" + ")}`
+							? `PR edit: ${
+									p.draft !== undefined
+										? p.draft
+											? "converted to draft"
+											: "marked ready for review"
+										: [p.title !== undefined ? `title ${p.title.length} chars` : null, p.body !== undefined ? `body ${p.body.length} chars` : null].filter((s) => s !== null).join(" + ")
+								}`
 							: `body ${String(req.payload.body ?? "").length} chars`;
 
 			// Approval ladder — the target repo's standing allow, the session grant, the dialog.
@@ -792,16 +821,7 @@ export default function (pi: ExtensionAPI) {
 				fs.writeFileSync(file, JSON.stringify(req.payload));
 				const r = await pi.exec("gh", ["api", "-X", req.method, req.path, "--input", file], { timeout: 60_000 });
 				if (r.code !== 0) throw new Error(F.postGhFailedReason(req.method, req.path, r.code, r.stderr, r.stdout, threads.length));
-				let resp: { html_url?: unknown };
-				try {
-					resp = JSON.parse(r.stdout);
-				} catch {
-					throw new Error(`gh api returned unparseable output: ${r.stdout.slice(0, 200)}`);
-				}
-				if (typeof resp.html_url !== "string" || resp.html_url === "") {
-					throw new Error(`gh api succeeded but no html_url came back: ${JSON.stringify(resp).slice(0, 200)}`);
-				}
-				url = resp.html_url;
+				url = parsePostUrl(req, r.stdout, target);
 			} finally {
 				fs.rmSync(dir, { recursive: true, force: true });
 			}

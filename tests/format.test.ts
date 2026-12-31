@@ -26,8 +26,10 @@ import {
 	postLaneReason,
 	postAnchorOutsideDiffReason,
 	postAnchorDeletedReason,
+	postBindCheckFailedReason,
 	postCommitUnresolvedReason,
 	postGhFailedReason,
+	postPrDraftNoopReason,
 	postRepoUnresolvedReason,
 	postThreadAnchors,
 	sessionTitleFailedNotice,
@@ -174,6 +176,9 @@ t("post bodies: target, url, submitted, approval — in that order; lane and rep
 		postAnchorDeletedReason(["removed.py:1"]),
 		"comment on 'removed.py:1' anchors in a file with no diffed line to thread — its changes are removals only; anchor in a diffed file and pass cites for the finding's own location",
 	);
+	assert.equal(postPrDraftNoopReason(12, true), "PR #12 is already a draft — nothing to convert; no post needed");
+	assert.equal(postPrDraftNoopReason(12, false), "PR #12 is already ready for review — nothing to convert; no post needed");
+	assert.equal(postBindCheckFailedReason("f.md", "cannot read /x/f.md: ENOENT"), "gh post refused — --body-file f.md could not be bind-checked: cannot read /x/f.md: ENOENT");
 });
 
 t("post's thread list names each moved anchor; the gh failure keeps GitHub's body and adds the anchor remedy only for a threaded 4xx", () => {

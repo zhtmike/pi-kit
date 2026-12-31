@@ -7,7 +7,9 @@ import {
 	githubErrorMessage,
 	parseCommitUrl,
 	parseDiffedFiles,
+	parsePostUrl,
 	parsePullRef,
+	parsePullState,
 	postRequest,
 	rightSideLines,
 	settleAnchors,
@@ -41,8 +43,11 @@ t("each kind's happy path validates clean", () => {
 		{ kind: "reply", number: 882, inReplyTo: 12345, verdict: "addressed", quote: "the null check", answers: "moved to the caller", commit: "abc1234" },
 		{ kind: "reply", number: 882, inReplyTo: 12345, verdict: "skipped", quote: "naming nit", answers: "kept as-is", reason: "either shape is defensible" },
 		{ kind: "pr", title: "The fix", body: "## What\n\n…\n\n## AI assistance\n\n…" },
+		{ kind: "pr", title: "The fix", body: "## What\n\n…\n\n## AI assistance\n\n…", draft: true },
 		{ kind: "pr", number: 882, title: "New title only" },
 		{ kind: "pr", number: 882, body: "## What\n\n…\n\n## AI assistance\n\n…" },
+		{ kind: "pr", number: 882, draft: true },
+		{ kind: "pr", number: 882, draft: false },
 	];
 	for (const p of ok) assert.deepEqual(validatePost(p), []);
 });
@@ -61,7 +66,7 @@ t("missing requireds name the param and the kind", () => {
 		"kind 'reply' requires verdict — one of: addressed, skipped",
 	]);
 	assert.equal(validatePost({ kind: "pr", body: "## AI assistance\nx" })[0].startsWith("kind 'pr' create requires title"), true);
-	assert.equal(validatePost({ kind: "pr", number: 5 }).length, 1); // edit needs title or body
+	assert.equal(validatePost({ kind: "pr", number: 5 })[0], "kind 'pr' edit requires title, body, or draft");
 });
 
 t("verdict tokens are kind-scoped; cross-kind params refuse naming the param", () => {
@@ -77,7 +82,13 @@ t("verdict tokens are kind-scoped; cross-kind params refuse naming the param", (
 	assert.equal(validatePost({ kind: "comment", number: 1, body: "x", comments: [{ file: "a", line: 1, severity: "minor", ask: "y" }] })[0], "text/comments serve kind 'review' only");
 	assert.equal(validatePost({ kind: "review", number: 1, verdict: "clean", text: "x", body: "b" })[0], "kind 'review' takes text, not body — the review's summary is the text param (body serves comment and pr)");
 	assert.equal(validatePost({ kind: "reply", number: 1, inReplyTo: 9, verdict: "skipped", quote: "q", answers: "a", body: "b" })[0], "kind 'reply' composes its body from quote/answers — pass those, not body");
-	assert.equal(validatePost({ kind: "comment", number: 1, body: "x", title: "t" })[0], "title/base/head serve kind 'pr' only");
+	assert.equal(validatePost({ kind: "comment", number: 1, body: "x", title: "t" })[0], "title/base/head/draft serve kind 'pr' only");
+	assert.equal(validatePost({ kind: "comment", number: 1, body: "x", draft: true })[0], "title/base/head/draft serve kind 'pr' only");
+	assert.equal(validatePost({ kind: "pr", number: 5, title: "t", draft: true })[0], "kind 'pr' edit takes draft alone or title/body — make a separate post for each change");
+	assert.equal(validatePost({ kind: "pr", number: 5, draft: "yes" as any })[0], "draft must be true or false");
+	assert.equal(validatePost({ kind: "pr", number: 5, draft: true, pullNodeId: "x" })[0], "pullNodeId is the tool's — pass number and draft; the tool resolves the PR's node id");
+	assert.equal(validatePost({ kind: "pr", number: 5, draft: true, base: "main" })[0], "base/head serve kind 'pr' create only — drop them or create a new PR");
+	assert.equal(validatePost({ kind: "pr", number: 5, title: "t", head: "b" })[0], "base/head serve kind 'pr' create only — drop them or create a new PR");
 	assert.equal(validatePost({ kind: "comment", number: 1, body: "x", commit: "abc" })[0], "quote/answers/commit/verification/reason serve kind 'reply' only");
 });
 
@@ -378,15 +389,38 @@ t("comment payload appends the marker; a body already carrying one refused at va
 	assert.throws(() => appendMarker("  ", id), /empty/);
 });
 
-t("pr payloads: create posts title/head/base/body; edit patches only the given fields", () => {
+t("pr payloads: create posts title/head/base/body, draft when asked; edit patches only the given fields", () => {
 	const create = postRequest({ kind: "pr", title: "The fix", body: "## AI assistance\nx", head: "zhtmike:fix", base: "main" }, repo, id);
 	assert.equal(create.method, "POST");
 	assert.equal(create.path, "repos/verl-project/verl-omni/pulls");
 	assert.deepEqual(Object.keys(create.payload).sort(), ["base", "body", "head", "title"]);
+	const createDraft = postRequest({ kind: "pr", title: "The fix", body: "## AI assistance\nx", head: "zhtmike:fix", base: "main", draft: true }, repo, id);
+	assert.deepEqual(createDraft.payload, { title: "The fix", head: "zhtmike:fix", base: "main", body: "## AI assistance\nx", draft: true });
 	const edit = postRequest({ kind: "pr", number: 882, title: "New title" }, repo, id);
 	assert.equal(edit.method, "PATCH");
 	assert.equal(edit.path, "repos/verl-project/verl-omni/pulls/882");
 	assert.deepEqual(edit.payload, { title: "New title" });
+	const toDraft = postRequest({ kind: "pr", number: 882, draft: true, pullNodeId: "PR_nodeid" }, repo, id);
+	assert.equal(toDraft.method, "POST");
+	assert.equal(toDraft.path, "graphql");
+	assert.match(String(toDraft.payload.query), /convertPullRequestToDraft/);
+	assert.deepEqual(toDraft.payload.variables, { id: "PR_nodeid" });
+	const toReady = postRequest({ kind: "pr", number: 882, draft: false, pullNodeId: "PR_nodeid" }, repo, id);
+	assert.match(String(toReady.payload.query), /markPullRequestReadyForReview/);
+	assert.throws(() => postRequest({ kind: "pr", number: 882, draft: true }, repo, id), /needs pullNodeId/);
+});
+t("draft-state lookup and posting responses parse or name the target and themselves", () => {
+	assert.deepEqual(parsePullState('{"node_id":"PR_1","draft":true}\n', "o/r#5"), { nodeId: "PR_1", draft: true });
+	assert.throws(() => parsePullState('{"node_id":"PR_1"}', "o/r#5"), /no node_id and draft for o\/r#5/);
+	assert.throws(() => parsePullState("not json", "o/r#5"), /no node_id and draft for o\/r#5: not json/);
+	const restReq = postRequest({ kind: "comment", number: 1, body: "x" }, repo, id);
+	assert.equal(parsePostUrl(restReq, '{"html_url":"https://x/1"}', "o/r#1"), "https://x/1");
+	assert.throws(() => parsePostUrl(restReq, "{}", "o/r#1"), /gh api for o\/r#1 succeeded but no html_url/);
+	assert.throws(() => parsePostUrl(restReq, "not json", "o/r#1"), /gh api for o\/r#1 returned unparseable output/);
+	const gqlReq = postRequest({ kind: "pr", number: 882, draft: false, pullNodeId: "PR_1" }, repo, id);
+	assert.equal(parsePostUrl(gqlReq, '{"data":{"markPullRequestReadyForReview":{"pullRequest":{"url":"https://x/pull/882","isDraft":false}}}}', "o/r#882"), "https://x/pull/882");
+	assert.throws(() => parsePostUrl(gqlReq, '{"errors":[{"message":"Pull request is not a draft"}]}', "o/r#882"), /gh api graphql for o\/r#882 returned errors: Pull request is not a draft/);
+	assert.throws(() => parsePostUrl(gqlReq, '{"data":{}}', "o/r#882"), /gh api graphql for o\/r#882 succeeded but no pull request url/);
 });
 
 t("fractional number/inReplyTo and empty pr fields refuse at validation", () => {
