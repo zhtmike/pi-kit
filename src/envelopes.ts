@@ -173,9 +173,8 @@ export function checkDraft(body: string, assistance: string | undefined, templat
 	// `assistance` plus a body already carrying the section is a direct
 	// contradiction — detected here, refused by the caller.
 	const assistanceConflict = assistance !== undefined && assistance.trim() !== "" && ASSISTANCE_HEADING_RE.test(out);
-	// A repo template may carry its own AI/assistance section — when it does,
-	// the body MUST fill it (that section is the disclosure) and nothing is
-	// appended on top; when it does not, the tool appends its own section.
+	// A template with its own AI/assistance section makes filling it the disclosure —
+	// nothing is appended on top; without one, the tool appends its own section.
 	const templateOwnsDisclosure = template !== undefined && ASSISTANCE_HEADING_RE.test(template);
 	if (template !== undefined && template.trim() !== "") {
 		const bodyLines = new Set(out.split("\n").map((l) => l.trim()));

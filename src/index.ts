@@ -645,7 +645,7 @@ export default function (pi: ExtensionAPI) {
 		parameters: Type.Object({
 			kind: stringEnum(["review", "comment", "reply", "pr"] as const, { description: "Which posting surface" }),
 			repo: Type.Optional(Type.String({ description: "Target repo 'owner/name' — required when the target is not the session's repo (fork→upstream posts name it)" })),
-			number: Type.Optional(Type.Number({ description: "PR number (review/comment/reply); kind pr: present = edit, absent = create", minimum: 1 })),
+			number: Type.Optional(Type.Number({ description: "PR/issue number (review/comment/reply); kind pr: present = edit, absent = create", minimum: 1 })),
 			verdict: Type.Optional(
 				stringEnum(["addressed", "skipped", "clean", "minor", "blocking"] as const, {
 					description: "kind review: clean | minor | blocking (the summary verdict); kind reply: addressed | skipped — pick per kind",
@@ -674,7 +674,7 @@ export default function (pi: ExtensionAPI) {
 			verification: Type.Optional(Type.String({ description: "kind reply: the verification behind the answer — no AI-assistance disclosure; the tool appends the marker" })),
 			reason: Type.Optional(Type.String({ description: "kind reply (skipped): why it was skipped — no AI-assistance disclosure; the tool appends the marker" })),
 			title: Type.Optional(Type.String({ description: "kind pr: the title" })),
-			base: Type.Optional(Type.String({ description: "kind pr create: base branch (default: the remote HEAD branch)" })),
+			base: Type.Optional(Type.String({ description: "kind pr create: base branch (default: the remote HEAD branch, else 'main')" })),
 			head: Type.Optional(Type.String({ description: "kind pr create: head — 'branch', or 'owner:branch' for fork PRs (default: the current branch)" })),
 			draft: Type.Optional(Type.Boolean({ description: "kind pr: create — true opens a draft PR; edit (number, without title/body) — true converts a ready PR to draft, false marks a draft ready for review" })),
 		}),

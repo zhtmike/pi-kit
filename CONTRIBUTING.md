@@ -12,7 +12,9 @@ npx tsc --noEmit  # after: npm install --no-save typescript@7.0.2 @types/node@24
 The pure modules under `src/**` import no host package — only the glue
 entry (`src/index.ts`) does — which is what keeps the tests zero-install
 and the typecheck the only place host drift shows. Node ≥ 22.19.0
-(unflagged type-stripping floor).
+(unflagged type-stripping floor). The whole suite runs in about two seconds;
+keep `npm test` under two minutes — a fixture's child process never outlives
+the script.
 
 Every behavior change ships with a unit test in the same change. Tool
 schemas, `docs/api.md`, and `AGENTS.md` move together — they are one contract

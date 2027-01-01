@@ -282,7 +282,7 @@ behind — appended as the `## AI assistance` section when the body carries
 none; a body with no section and no param refuses, and passing `assistance`
 while the body already carries the section refuses too — put the text
 inside it or drop the param), optional `base`/`head`
-(defaults: remote HEAD branch / current branch), `targetDir` (optional:
+(defaults: the remote HEAD branch, else `main` / the current branch), `targetDir` (optional:
 operate on the repo containing this path — default: the session's cwd; the
 draft lands in that repo's root and reads its template and remote). Where a PR template exists
 it is the envelope — a single file (`.github/PULL_REQUEST_TEMPLATE.md`,
@@ -364,8 +364,8 @@ a PR remains a human action.
   refuses naming the repo.
   Lands in the thread it answers — never as a top-level comment.
 - kind `pr`: create (`title`, `body`, optional `base`/`head` — `owner:branch`
-  for fork PRs; defaults: the remote HEAD branch / the current branch;
-  `draft: true` opens it as a draft), or edit (`number` plus `title` and/or
+  for fork PRs; defaults: the remote HEAD branch, else `main` / the current
+  branch; `draft: true` opens it as a draft), or edit (`number` plus `title` and/or
   `body` — the body-sync flow — or `draft` alone: `true` converts a ready PR
   to draft, `false` marks a draft ready for review; `base`/`head` stay
   create-only). A draft-state edit reads the PR before the ask, refuses
