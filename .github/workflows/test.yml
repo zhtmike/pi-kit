@@ -32,7 +32,7 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm test
 
-  # extensions/** import the pi host API and no test imports them — this compile
+  # src/index.ts imports the pi host API and no test imports it — this compile
   # gate is the only place host drift shows; toolchain installs ephemerally.
   typecheck:
     runs-on: ubuntu-latest

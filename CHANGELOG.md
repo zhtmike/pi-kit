@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.14.2 — 2027-01-01
+
+Reference and schema text caught up with the code; no behavior moved.
+
+- **`post` `number` undersold `comment`.** The parameter read "PR number
+  (review/comment/reply)", but `comment` posts to `issues/<n>/comments` and
+  validates "the PR or issue" — a model reading only the schema could believe
+  `comment` cannot target an issue. It now reads "PR/issue number" (+6 bytes
+  of description).
+- **api.md and the post schema omitted the `main` fallback.** `draft` and
+  `post` kind `pr` fall back to `main` when the remote HEAD branch cannot be
+  resolved (`defaultBase` — and directly so when no git tree is in reach); the
+  `draft` schema already said "else 'main'". The reference's two defaults
+  sentences and the `post` schema's `base` now say so too (+13 bytes).
+- **Hygiene.** The typecheck job's comment named an `extensions/**` layout
+  that does not exist (the host import lives in `src/index.ts`); a three-line
+  comment in `envelopes.ts` folded to the two-line WHY rule. CONTRIBUTING
+  pins a two-minute budget for `npm test` (the suite runs in about two
+  seconds).
+
 ## 0.14.1 — 2026-12-31
 
 The post tool refuses the plain disclosure line agents write before posting.
